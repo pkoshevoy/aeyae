@@ -1080,6 +1080,11 @@ namespace yae
                      const uint32_t frequency,
                      TunerStatus & status)
   {
+    if (!session_ptr)
+    {
+      return false;
+    }
+
     try
     {
       private_->tune_to(session_ptr, frequency);
