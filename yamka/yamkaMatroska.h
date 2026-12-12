@@ -1311,7 +1311,7 @@ namespace Yamka
     // where is this Frame on the presentation timeline, in seconds:
     TimeSpan ts_;
 
-    // offset from decote timestamp to presentation timestamp,
+    // offset from decode timestamp to presentation timestamp,
     // expressed in PTS time base:
     uint64 offsetFromDtsToPts_;
 

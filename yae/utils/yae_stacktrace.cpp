@@ -230,6 +230,18 @@ namespace yae
 #else
 
   //----------------------------------------------------------------
+  // bfd_boolean
+  //
+  // GNU Binutils removed bfd_boolean, TRUE, and FALSE in version 2.38
+  // and replaced them with the standard C/C++ bool type (true and false).
+  //
+#ifndef bfd_boolean
+#define bfd_boolean bool
+#define TRUE true
+#define FALSE false
+#endif // bfd_boolean
+
+  //----------------------------------------------------------------
   // bfd_wrapper_t
   //
   // https://kernel.googlesource.com/pub/scm/linux/kernel/
