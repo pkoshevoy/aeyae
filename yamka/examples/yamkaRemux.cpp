@@ -2701,6 +2701,7 @@ namespace Yamka
   {
     File::TSeek autoRestorePosition(src.file_);
     uint64 trackNo = track.trackNumber_.payload_.get();
+    uint64 ptsMax = 0;
 
     const std::list<TCluster> & clusters = segment.clusters_;
     for (std::list<TCluster>::const_reverse_iterator
@@ -2753,7 +2754,13 @@ namespace Yamka
         }
 
          short int offset = block.getRelativeTimecode();
-         return clusterTime + offset;
+         uint64 pts = clusterTime + offset;
+         ptsMax = std::max(pts, ptsMax);
+      }
+
+      if (ptsMax > 0)
+      {
+        return ptsMax;
       }
     }
 
