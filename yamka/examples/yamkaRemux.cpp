@@ -2696,8 +2696,8 @@ namespace Yamka
   //
   uint64
   findTrackMaxTimecode(FileStorage & src,
-                    const Segment & segment,
-                    const Track & track)
+                       const Segment & segment,
+                       const Track & track)
   {
     File::TSeek autoRestorePosition(src.file_);
     uint64 trackNo = track.trackNumber_.payload_.get();
@@ -2725,13 +2725,22 @@ namespace Yamka
       {
         IElement * elt = *j;
         uint64 eltId = elt->getId();
-        if (eltId != Cluster::TSimpleBlock::kId)
+        if (eltId != Cluster::TEncryptedBlock::kId &&
+            eltId != Cluster::TSimpleBlock::kId &&
+            eltId != Cluster::TBlockGroup::kId)
         {
           continue;
         }
 
-        IPayload & payload = elt->getPayload();
-        VBinary * vBinary = dynamic_cast<VBinary *>(&payload);
+        IPayload * payload = &(elt->getPayload());
+        if (eltId == Cluster::TBlockGroup::kId)
+        {
+          Cluster::TBlockGroup * blockGroup =
+            dynamic_cast<Cluster::TBlockGroup *>(elt);
+          payload = &(blockGroup->payload_.block_.getPayload());
+        }
+
+        VBinary * vBinary = dynamic_cast<VBinary *>(payload);
         assert(vBinary);
 
         SimpleBlock block;
@@ -3129,8 +3138,8 @@ main(int argc, char ** argv)
           track.trackType_.payload_.get() == Track::kTrackTypeVideo)
       {
         uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
-        int64 timeBase = NANOSEC_PER_SEC / timecodeScale;
-        uint videoTrackMaxTimecode =
+        uint64 timeBase = NANOSEC_PER_SEC / timecodeScale;
+        uint64 videoTrackMaxTimecode =
           Yamka::findTrackMaxTimecode(src, segment, track);
         uint64 t_ms = ((videoTrackMaxTimecode * 1000) / timeBase);
         uint64 dt_ns = track.frameDuration_.payload_.get();
@@ -3371,9 +3380,6 @@ main(int argc, char ** argv)
   dst.file_.close();
 
   printCurrentTime("done");
-
-  // avoid waiting for all the destructors to be called:
-  ::exit(0);
 
   doc = MatroskaDoc();
   out = WebmDoc(kFileFormatMatroska);
