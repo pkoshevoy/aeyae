@@ -1077,8 +1077,8 @@ namespace Yamka
     TypedefYamkaElt(Cues, 0x1C53BB6B, "Cues") TCues;
     TCues cues_;
 
-    TypedefYamkaElt(Attachments, 0x1941A469, "Attachments") TAttachment;
-    TAttachment attachments_;
+    TypedefYamkaElt(Attachments, 0x1941A469, "Attachments") TAttachments;
+    TAttachments attachments_;
 
     TypedefYamkaElt(Chapters, 0x1043A770, "Chapters") TChapters;
     TChapters chapters_;

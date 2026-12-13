@@ -36,7 +36,7 @@ typedef Segment::TCluster TCluster;
 typedef Segment::TCues TCues;
 typedef Segment::TTags TTags;
 typedef Segment::TChapters TChapters;
-typedef Segment::TAttachment TAttachment;
+typedef Segment::TAttachments TAttachments;
 typedef Cues::TCuePoint TCuePoint;
 typedef CuePoint::TCueTrkPos TCueTrkPos;
 typedef Tags::TTag TTag;
@@ -570,7 +570,7 @@ main(int argc, char ** argv)
     Segment::TInfo & segInfo = segment.payload_.info_;
     Segment::TTracks & tracks = segment.payload_.tracks_;
     Segment::TCues & cues = segment.payload_.cues_;
-    Segment::TAttachment & attachments = segment.payload_.attachments_;
+    Segment::TAttachments & attachments = segment.payload_.attachments_;
     Segment::TChapters & chapters = segment.payload_.chapters_;
     std::list<Segment::TTags> & tagsList = segment.payload_.tags_;
     std::list<Segment::TCluster> & clusters = segment.payload_.clusters_;

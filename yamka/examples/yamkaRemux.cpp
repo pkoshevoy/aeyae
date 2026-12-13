@@ -41,7 +41,7 @@ typedef Segment::TCluster TCluster;
 typedef Segment::TCues TCues;
 typedef Segment::TTags TTags;
 typedef Segment::TChapters TChapters;
-typedef Segment::TAttachment TAttachment;
+typedef Segment::TAttachments TAttachments;
 typedef Cues::TCuePoint TCuePoint;
 typedef CuePoint::TCueTrkPos TCueTrkPos;
 typedef Tags::TTag TTag;
@@ -1375,7 +1375,7 @@ TRemuxer::remux(const EbmlHead & ebmlHead,
     }
   }
 
-  flush();
+  this->flush();
 
   // save the seek point table, rewrite the SeekHead size
   {
@@ -1726,8 +1726,8 @@ TRemuxer::mux(std::size_t minLaceSize)
 
   if (extractTimeSegment_)
   {
-    if ((binfo->pts_ > t1_) ||
-        (binfo->pts_ + binfo->duration_ <= t0_))
+    if ((binfo->pts_ < t0_) ||
+        (binfo->pts_ >= t1_))
     {
       delete binfo;
       return;
@@ -2006,7 +2006,7 @@ addAttachment(MatroskaDoc & doc, const TTodo & todo, char ** argv)
   MatroskaDoc::TSegment & segment = doc.segments_.back();
 
   // shortcut to the attachments element:
-  Segment::TAttachment & attachments = segment.payload_.attachments_;
+  Segment::TAttachments & attachments = segment.payload_.attachments_;
 
   // create an attached file element:
   attachments.payload_.files_.push_back(Attachments::TFile());
@@ -2034,6 +2034,21 @@ addAttachment(MatroskaDoc & doc, const TTodo & todo, char ** argv)
   if (!seekHead.payload_.findIndex(&attachments))
   {
     seekHead.payload_.indexThis(&segment, &attachments);
+  }
+}
+
+//----------------------------------------------------------------
+// removeAttachments
+//
+static void
+removeAttachments(MatroskaDoc & doc, const TTodo & todo, char ** argv)
+{
+  for (std::list<MatroskaDoc::TSegment>::iterator
+         i = doc.segments_.begin(); i != doc.segments_.end(); ++i)
+  {
+    Yamka::Segment & segment = i->payload_;
+    Segment::TAttachments & attachments = segment.attachments_;
+    attachments.payload_.files_.clear();
   }
 }
 
@@ -2674,6 +2689,69 @@ addTodo(std::list<TTodo> & todoList, TTodoFunc todoFunc)
   return todoList.back();
 }
 
+namespace Yamka
+{
+  //----------------------------------------------------------------
+  // findTrackMaxTimecode
+  //
+  uint64
+  findTrackMaxTimecode(FileStorage & src,
+                    const Segment & segment,
+                    const Track & track)
+  {
+    File::TSeek autoRestorePosition(src.file_);
+    uint64 trackNo = track.trackNumber_.payload_.get();
+
+    const std::list<TCluster> & clusters = segment.clusters_;
+    for (std::list<TCluster>::const_reverse_iterator
+         i = clusters.rbegin(); i != clusters.rend(); ++i)
+    {
+      TCluster clusterElt = *i;
+
+      uint64 position = clusterElt.storageReceipt()->position();
+      uint64 numBytes = clusterElt.storageReceipt()->numBytes();
+
+      src.seekTo(position);
+      TCluster tmpClusterElt;
+      uint64 bytesRead = tmpClusterElt.load(src, numBytes, NULL);
+      assert(bytesRead == numBytes);
+
+      Cluster & cluster = tmpClusterElt.payload_;
+      uint64 clusterTime = cluster.timecode_.payload_.get();
+
+      const std::list<IElement *> & blocks = cluster.blocks_.elts();
+      for (std::list<IElement *>::const_reverse_iterator
+             j = blocks.rbegin(); j != blocks.rend(); ++j)
+      {
+        IElement * elt = *j;
+        uint64 eltId = elt->getId();
+        if (eltId != Cluster::TSimpleBlock::kId)
+        {
+          continue;
+        }
+
+        IPayload & payload = elt->getPayload();
+        VBinary * vBinary = dynamic_cast<VBinary *>(&payload);
+        assert(vBinary);
+
+        SimpleBlock block;
+        block.importData(vBinary->data_);
+
+        uint64 blockTrackNo = block.getTrackNumber();
+        if (blockTrackNo != trackNo)
+        {
+          continue;
+        }
+
+         short int offset = block.getRelativeTimecode();
+         return clusterTime + offset;
+      }
+    }
+
+    return 0;
+  }
+}
+
 //----------------------------------------------------------------
 // main
 //
@@ -2706,6 +2784,9 @@ main(int argc, char ** argv)
   // and created CuePoints for non-keyframes:
   bool fixKeyFlag = false;
 
+  // for fixing up MakeMKV 1.8.0 ST TNG bluray rips:
+  bool truncateToVideo = false;
+
   for (int i = 1; i < argc; i++)
   {
     if (strcmp(argv[i], "-i") == 0)
@@ -2734,6 +2815,10 @@ main(int argc, char ** argv)
 
       i++;
       todo.addParam("file", argv[i]);
+    }
+    else if (strcmp(argv[i], "--remove-attachments") == 0)
+    {
+      addTodo(todoList, &removeAttachments);
     }
     else if (strcmp(argv[i], "--copy-codec-private") == 0)
     {
@@ -2897,6 +2982,10 @@ main(int argc, char ** argv)
     {
       fixKeyFlag = true;
     }
+    else if (strcmp(argv[i], "--truncate-to-video") == 0)
+    {
+      truncateToVideo = true;
+    }
     else
     {
       usage(argv, (std::string("unknown option: ") +
@@ -2927,7 +3016,12 @@ main(int argc, char ** argv)
     extractChapters[0].size() ||
     extractChapters[1].size();
 
-  bool extractTimeSegment = t0 != 0 || t1 != 0 || extractViaChapters;
+  bool extractTimeSegment =
+    t0 != 0 ||
+    t1 != 0 ||
+    truncateToVideo ||
+    extractViaChapters;
+
   bool skipCues = !extractTimeSegment;
   uint64 srcSize = src.file_.size();
   MatroskaDoc doc;
@@ -2986,6 +3080,7 @@ main(int argc, char ** argv)
     std::map<uint64, uint64> & trackOutIn = trackDstSrc[segmentIndex];
 
     const Segment & segment = i->payload_;
+    const SegInfo & segInfo = segment.info_.payload_;
 
     const std::deque<TTrack> & tracks = segment.tracks_.payload_.tracks_;
     for (std::deque<TTrack>::const_iterator j = tracks.begin();
@@ -3025,6 +3120,24 @@ main(int argc, char ** argv)
           << " to input track " << trackNo
           << std::endl;
       }
+      else
+      {
+        continue;
+      }
+
+      if (truncateToVideo &&
+          track.trackType_.payload_.get() == Track::kTrackTypeVideo)
+      {
+        uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
+        int64 timeBase = NANOSEC_PER_SEC / timecodeScale;
+        uint videoTrackMaxTimecode =
+          Yamka::findTrackMaxTimecode(src, segment, track);
+        uint64 t_ms = ((videoTrackMaxTimecode * 1000) / timeBase);
+        uint64 dt_ns = track.frameDuration_.payload_.get();
+        uint64 dt_ms = dt_ns / 1000000;
+        uint64_t truncate_ms = t_ms + dt_ms;
+        t1 = std::max(t1, truncate_ms);
+      }
     }
 
     if (trackOutIn.empty())
@@ -3038,7 +3151,6 @@ main(int argc, char ** argv)
     std::size_t numTracks = trackInOut.size();
     segmentTrackFrames[segmentIndex].resize(numTracks);
   }
-
 
   FileStorage dst(dstPath, File::kReadWrite);
   if (!dst.file_.isOpen())
@@ -3190,7 +3302,7 @@ main(int argc, char ** argv)
     seekHead.indexThis(&segmentElt, &segInfoElt);
     seekHead.indexThis(&segmentElt, &tracksElt);
 
-    TAttachment & attachmentsElt = segmentElt.payload_.attachments_;
+    TAttachments & attachmentsElt = segmentElt.payload_.attachments_;
     attachmentsElt = segmentIn.attachments_;
     if (attachmentsElt.mustSave())
     {

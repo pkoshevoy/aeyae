@@ -4310,7 +4310,7 @@ namespace Yamka
         {
           eltReference.setElt(&cues_);
         }
-        else if (eltId == TAttachment::kId)
+        else if (eltId == TAttachments::kId)
         {
           eltReference.setElt(&attachments_);
         }
@@ -4501,7 +4501,7 @@ namespace Yamka
     info_ = TInfo();
     tracks_ = TTracks();
     cues_ = TCues();
-    attachments_ = TAttachment();
+    attachments_ = TAttachments();
     chapters_ = TChapters();
     tags_.clear();
     clusters_.clear();
@@ -4574,7 +4574,7 @@ namespace Yamka
         {
           bytesRead = cues_.load(storage, uintMax[8], loader);
         }
-        else if (eltId == TAttachment::kId)
+        else if (eltId == TAttachments::kId)
         {
           bytesRead = attachments_.load(storage, uintMax[8], loader);
         }
