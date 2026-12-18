@@ -2802,6 +2802,7 @@ main(int argc, char ** argv)
 
   // for fixing up MakeMKV 1.8.0 ST TNG bluray rips:
   bool truncateToVideo = false;
+  bool truncateToLastKeyframe = false;
 
   for (int i = 1; i < argc; i++)
   {
@@ -3002,6 +3003,10 @@ main(int argc, char ** argv)
     {
       truncateToVideo = true;
     }
+    else if (strcmp(argv[i], "--truncate-to-last-keyframe") == 0)
+    {
+      truncateToLastKeyframe = true;
+    }
     else
     {
       usage(argv, (std::string("unknown option: ") +
@@ -3036,6 +3041,7 @@ main(int argc, char ** argv)
     t0 != 0 ||
     t1 != 0 ||
     truncateToVideo ||
+    truncateToLastKeyframe ||
     extractViaChapters;
 
   bool skipCues = !extractTimeSegment;
@@ -3097,6 +3103,7 @@ main(int argc, char ** argv)
 
     const Segment & segment = i->payload_;
     const SegInfo & segInfo = segment.info_.payload_;
+    const Cues & cues = segment.cues_.payload_;
 
     const std::deque<TTrack> & tracks = segment.tracks_.payload_.tracks_;
     for (std::deque<TTrack>::const_iterator j = tracks.begin();
@@ -3141,18 +3148,27 @@ main(int argc, char ** argv)
         continue;
       }
 
-      if (truncateToVideo &&
+      if ((truncateToVideo || truncateToLastKeyframe) &&
           track.trackType_.payload_.get() == Track::kTrackTypeVideo)
       {
         uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
         uint64 timeBase = NANOSEC_PER_SEC / timecodeScale;
-        uint64 videoTrackMaxTimecode =
-          Yamka::findTrackMaxTimecode(src, segment, track);
-        uint64 t_ms = ((videoTrackMaxTimecode * 1000) / timeBase);
-        uint64 dt_ns = track.frameDuration_.payload_.get();
-        uint64 dt_ms = dt_ns / 1000000;
-        uint64_t truncate_ms = t_ms + dt_ms;
-        t1 = std::max(t1, truncate_ms);
+
+        if (!truncateToLastKeyframe || cues.points_.empty())
+        {
+          uint64 t = Yamka::findTrackMaxTimecode(src, segment, track);
+          uint64 t_ms = ((t * 1000) / timeBase);
+          uint64 dt_ns = track.frameDuration_.payload_.get();
+          uint64 dt_ms = dt_ns / 1000000;
+          t1 = std::max(t1, t_ms + dt_ms);
+        }
+        else
+        {
+          const CuePoint & cue_point = cues.points_.back().payload_;
+          uint64 t = cue_point.time_.payload_.get();
+          uint64 t_ms = ((t * 1000) / timeBase);
+          t1 = std::max(t1, t_ms);
+        }
       }
     }
 
