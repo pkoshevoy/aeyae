@@ -1749,6 +1749,7 @@ namespace yae
         "cache",
         "lstm",
         "dist",
+        "done",
         "pas",
         "dpr",
         "xq",
