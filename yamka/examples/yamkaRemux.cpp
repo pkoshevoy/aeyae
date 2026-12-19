@@ -2803,6 +2803,9 @@ main(int argc, char ** argv)
   // for fixing up MakeMKV 1.8.0 ST TNG bluray rips:
   bool truncateToVideo = false;
   bool truncateToLastKeyframe = false;
+  bool truncateToShortestTrack = false;
+  int64 truncateOffsetMsec = 0;
+  uint64 truncateToLastKeyframeOffset = 0;
 
   for (int i = 1; i < argc; i++)
   {
@@ -3005,7 +3008,32 @@ main(int argc, char ** argv)
     }
     else if (strcmp(argv[i], "--truncate-to-last-keyframe") == 0)
     {
+      if ((argc - i) <= 1)
+      {
+        usage(argv,
+              "--truncate-to-last-keyframe requires an "
+              "additional index offset parameter");
+      }
+
+      i++;
+      truncateToLastKeyframeOffset = toScalar<uint64>(argv[i]);
       truncateToLastKeyframe = true;
+    }
+    else if (strcmp(argv[i], "--truncate-to-shortest-track") == 0)
+    {
+      truncateToShortestTrack = true;
+    }
+    else if (strcmp(argv[i], "--truncate-offset-msec") == 0)
+    {
+      if ((argc - i) <= 1)
+      {
+        usage(argv,
+              "--truncate-offset-msec requires an "
+              "additional offset (msec) parameter");
+      }
+
+      i++;
+      truncateOffsetMsec = toScalar<int64>(argv[i]);
     }
     else
     {
@@ -3042,6 +3070,7 @@ main(int argc, char ** argv)
     t1 != 0 ||
     truncateToVideo ||
     truncateToLastKeyframe ||
+    truncateToShortestTrack ||
     extractViaChapters;
 
   bool skipCues = !extractTimeSegment;
@@ -3102,9 +3131,6 @@ main(int argc, char ** argv)
     std::map<uint64, uint64> & trackOutIn = trackDstSrc[segmentIndex];
 
     const Segment & segment = i->payload_;
-    const SegInfo & segInfo = segment.info_.payload_;
-    const Cues & cues = segment.cues_.payload_;
-
     const std::deque<TTrack> & tracks = segment.tracks_.payload_.tracks_;
     for (std::deque<TTrack>::const_iterator j = tracks.begin();
          j != tracks.end(); ++j)
@@ -3147,29 +3173,6 @@ main(int argc, char ** argv)
       {
         continue;
       }
-
-      if ((truncateToVideo || truncateToLastKeyframe) &&
-          track.trackType_.payload_.get() == Track::kTrackTypeVideo)
-      {
-        uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
-        uint64 timeBase = NANOSEC_PER_SEC / timecodeScale;
-
-        if (!truncateToLastKeyframe || cues.points_.empty())
-        {
-          uint64 t = Yamka::findTrackMaxTimecode(src, segment, track);
-          uint64 t_ms = ((t * 1000) / timeBase);
-          uint64 dt_ns = track.frameDuration_.payload_.get();
-          uint64 dt_ms = dt_ns / 1000000;
-          t1 = std::max(t1, t_ms + dt_ms);
-        }
-        else
-        {
-          const CuePoint & cue_point = cues.points_.back().payload_;
-          uint64 t = cue_point.time_.payload_.get();
-          uint64 t_ms = ((t * 1000) / timeBase);
-          t1 = std::max(t1, t_ms);
-        }
-      }
     }
 
     if (trackOutIn.empty())
@@ -3182,6 +3185,75 @@ main(int argc, char ** argv)
 
     std::size_t numTracks = trackInOut.size();
     segmentTrackFrames[segmentIndex].resize(numTracks);
+  }
+
+  if (truncateToVideo ||
+      truncateToLastKeyframe ||
+      truncateToShortestTrack)
+  {
+    const Segment & segment = doc.segments_.back().payload_;
+    const SegInfo & segInfo = segment.info_.payload_;
+    const Cues & cues = segment.cues_.payload_;
+
+    uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
+    uint64 timeBase = NANOSEC_PER_SEC / timecodeScale;
+
+    uint64 keyframe_ms = 0;
+    {
+      std::list<Cues::TCuePoint>::const_reverse_iterator
+        iter = cues.points_.rbegin();
+
+      for (uint64 offset = 0;
+           (iter != cues.points_.rend() &&
+            offset < truncateToLastKeyframeOffset);
+           ++offset, ++iter)
+      {}
+
+      if (iter != cues.points_.rend())
+      {
+        const CuePoint & cue_point = iter->payload_;
+        uint64 t = cue_point.time_.payload_.get();
+        keyframe_ms = ((t * 1000) / timeBase);
+      }
+    }
+
+    uint64 shortest_ms = std::numeric_limits<uint64>::max();
+    uint64 video_ms = keyframe_ms;
+    const std::deque<TTrack> & tracks = segment.tracks_.payload_.tracks_;
+
+    for (std::deque<TTrack>::const_iterator j = tracks.begin();
+         j != tracks.end(); ++j)
+    {
+      const Track & track = j->payload_;
+      uint64 trackType = track.trackType_.payload_.get();
+
+      uint64 t = Yamka::findTrackMaxTimecode(src, segment, track);
+      uint64 t_ms = ((t * 1000) / timeBase);
+      uint64 dt_ns = track.frameDuration_.payload_.get();
+      uint64 dt_ms = dt_ns / 1000000;
+      uint64 track_ms = t_ms + dt_ms;
+      shortest_ms = std::min(shortest_ms, track_ms);
+
+      if (trackType == Track::kTrackTypeVideo)
+      {
+        video_ms = std::max(video_ms, track_ms);
+      }
+    }
+
+    if (truncateToVideo && video_ms > 0)
+    {
+      t1 = video_ms;
+    }
+    else if (truncateToLastKeyframe && keyframe_ms > 0)
+    {
+      t1 = keyframe_ms;
+    }
+    else
+    {
+      t1 = shortest_ms;
+    }
+
+    t1 += truncateOffsetMsec;
   }
 
   FileStorage dst(dstPath, File::kReadWrite);

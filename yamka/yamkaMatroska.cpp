@@ -4699,13 +4699,15 @@ namespace Yamka
     uint64 pos = storage.receipt()->position();
     double pct = 100.0 * (double(pos) / double(storageSize));
     printf("\r%3.6f%%  ", pct);
+    fflush(stdout);
   }
 
   //----------------------------------------------------------------
   // LoadWithProgress::LoadWithProgress
   //
   LoadWithProgress::LoadWithProgress(uint64 storageSize):
-    storageSize_(storageSize)
+    storageSize_(storageSize),
+    lastLogged_(0)
   {}
 
   //----------------------------------------------------------------
@@ -4717,7 +4719,14 @@ namespace Yamka
                          uint64 eltId,
                          IPayload & payload)
   {
-    printProgress(storage, storageSize_);
+    time_t now = 0;
+    time(&now);
+
+    if (lastLogged_ != now)
+    {
+      lastLogged_ = now;
+      printProgress(storage, storageSize_);
+    }
 
     // let the generic load mechanism handle the actual loading:
     return 0;

@@ -1125,6 +1125,7 @@ namespace Yamka
 
   protected:
     uint64 storageSize_;
+    time_t lastLogged_;
   };
 
   //----------------------------------------------------------------
