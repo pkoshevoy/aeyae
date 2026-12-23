@@ -1891,6 +1891,10 @@ usage(char ** argv, const char * message = NULL)
             << " [-c0 extract_from_chapter_name]\n"
             << " [-c1 extract_upto_and_including_chapter_name]\n"
             << " [--fix-keyframe-flag]\n"
+            << " [--truncate-to-video]\n"
+            << " [--truncate-to-last-keyframe index-from-last-cue-point]\n"
+            << " [--truncate-to-shortest-track]\n"
+            << " [--truncate-offset-msec offset_msec]\n"
             << " [--attach mime/type attachment.xyz]\n"
             << " [--copy-codec-private fromhere.mkv]\n"
             << " [--save-chapters output.txt]\n"
@@ -2694,11 +2698,27 @@ namespace Yamka
   //----------------------------------------------------------------
   // findTrackMaxTimecode
   //
-  uint64
+  // NOTE: returns true if at least one block belonging to the given
+  // track was found, in which case maxTimecode receives the maximum
+  // block timecode, expressed in segment time-base units; blocks
+  // muxed inside BlockGroup elements (bare Block, 0xA1, used by
+  // ffmpeg for video with reordering and for sparse tracks such as
+  // subtitles) are accounted for, and the largest per-block
+  // BlockDuration (0x9B) found for the *last cluster* (in reverse
+  // iteration order) containing blocks of the track is returned in
+  // blockDuration, also expressed in segment time-base units.
+  //
+  bool
   findTrackMaxTimecode(FileStorage & src,
                        const Segment & segment,
-                       const Track & track)
+                       const Track & track,
+                       uint64 & maxTimecode,
+                       uint64 & blockDuration)
   {
+    maxTimecode = 0;
+    blockDuration = 0;
+    bool found = false;
+
     File::TSeek autoRestorePosition(src.file_);
     uint64 trackNo = track.trackNumber_.payload_.get();
     uint64 ptsMax = 0;
@@ -2733,15 +2753,16 @@ namespace Yamka
           continue;
         }
 
-        IPayload * payload = &(elt->getPayload());
+        const IPayload * payload = &(elt->getPayload());
+        const Cluster::TBlockGroup * blockGroup = NULL;
         if (eltId == Cluster::TBlockGroup::kId)
         {
-          Cluster::TBlockGroup * blockGroup =
-            dynamic_cast<Cluster::TBlockGroup *>(elt);
+          blockGroup =
+            dynamic_cast<const Cluster::TBlockGroup *>(elt);
           payload = &(blockGroup->payload_.block_.getPayload());
         }
 
-        VBinary * vBinary = dynamic_cast<VBinary *>(payload);
+        const VBinary * vBinary = dynamic_cast<const VBinary *>(payload);
         assert(vBinary);
 
         SimpleBlock block;
@@ -2753,18 +2774,36 @@ namespace Yamka
           continue;
         }
 
-         short int offset = block.getRelativeTimecode();
-         uint64 pts = clusterTime + offset;
-         ptsMax = std::max(pts, ptsMax);
+        // NOTE: the relative timecode is signed: it can be negative
+        // for B-frames that are muxed before their reference frame;
+        // perform the addition in signed arithmetic to avoid wrapping:
+        int64 offset = block.getRelativeTimecode();
+        int64 pts = int64(clusterTime) + offset;
+        if (pts >= 0)
+        {
+          ptsMax = std::max(ptsMax, uint64(pts));
+          found = true;
+        }
+
+        if (blockGroup)
+        {
+          // NOTE: BlockGroups can specify a per-block display
+          // duration (mandatory for tracks without DefaultDuration,
+          // such as subtitles):
+          blockDuration =
+            std::max(blockDuration,
+                     blockGroup->payload_.duration_.payload_.get());
+        }
       }
 
-      if (ptsMax > 0)
+      if (found)
       {
-        return ptsMax;
+        maxTimecode = ptsMax;
+        return true;
       }
     }
 
-    return 0;
+    return false;
   }
 }
 
@@ -3198,7 +3237,10 @@ main(int argc, char ** argv)
     uint64 timecodeScale = segInfo.timecodeScale_.payload_.get();
     uint64 timeBase = NANOSEC_PER_SEC / timecodeScale;
 
+    // NOTE: the keyframe cue point lookup only applies to
+    // --truncate-to-last-keyframe:
     uint64 keyframe_ms = 0;
+    if (truncateToLastKeyframe)
     {
       std::list<Cues::TCuePoint>::const_reverse_iterator
         iter = cues.points_.rbegin();
@@ -3219,6 +3261,7 @@ main(int argc, char ** argv)
 
     uint64 shortest_ms = std::numeric_limits<uint64>::max();
     uint64 video_ms = keyframe_ms;
+    std::list<uint64> unmeasuredTracks;
     const std::deque<TTrack> & tracks = segment.tracks_.payload_.tracks_;
 
     for (std::deque<TTrack>::const_iterator j = tracks.begin();
@@ -3227,17 +3270,67 @@ main(int argc, char ** argv)
       const Track & track = j->payload_;
       uint64 trackType = track.trackType_.payload_.get();
 
-      uint64 t = Yamka::findTrackMaxTimecode(src, segment, track);
-      uint64 t_ms = ((t * 1000) / timeBase);
+      // NOTE: only consider video and audio tracks when determining
+      // the shortest track: subtitle and other tracks can be very
+      // sparse and do not define the duration of the media:
+      if (trackType != Track::kTrackTypeVideo &&
+          trackType != Track::kTrackTypeAudio)
+      {
+        continue;
+      }
+
+      uint64 maxTimecode = 0;
+      uint64 blockDuration = 0;
+      bool measured = Yamka::findTrackMaxTimecode(src,
+                                                  segment,
+                                                  track,
+                                                  maxTimecode,
+                                                  blockDuration);
+
       uint64 dt_ns = track.frameDuration_.payload_.get();
       uint64 dt_ms = dt_ns / 1000000;
-      uint64 track_ms = t_ms + dt_ms;
+      uint64 blockDuration_ms = (blockDuration * 1000) / timeBase;
+
+      if (!measured && dt_ns == 0)
+      {
+        // NOTE: the end of this track could not be determined:
+        // no blocks were found for it and it has no DefaultDuration;
+        // treat it as unknown rather than letting it force the
+        // shortest-track time to zero:
+        unmeasuredTracks.push_back(track.trackNumber_.payload_.get());
+        continue;
+      }
+
+      // NOTE: the per-block BlockDuration takes precedence over
+      // the track's DefaultDuration when it is larger:
+      uint64 track_ms =
+        ((maxTimecode * 1000) / timeBase) +
+        std::max(dt_ms, blockDuration_ms);
+
       shortest_ms = std::min(shortest_ms, track_ms);
 
       if (trackType == Track::kTrackTypeVideo)
       {
         video_ms = std::max(video_ms, track_ms);
       }
+    }
+
+    if (!unmeasuredTracks.empty())
+    {
+      std::cerr << "WARNING: could not determine the end time "
+                << "of the following track(s):";
+
+      for (std::list<uint64>::const_iterator
+           i = unmeasuredTracks.begin();
+           i != unmeasuredTracks.end();
+           ++i)
+      {
+        std::cerr << " " << *i;
+      }
+
+      std::cerr << "; excluding them from the truncation time "
+                << "calculation"
+                << std::endl;
     }
 
     if (truncateToVideo && video_ms > 0)
@@ -3250,7 +3343,30 @@ main(int argc, char ** argv)
     }
     else
     {
+      if (truncateToVideo || truncateToLastKeyframe)
+      {
+        std::cerr << "WARNING: could not determine the truncation time "
+                  << "from the video track or cue points, "
+                  << "truncating to the shortest track instead"
+                  << std::endl;
+      }
+
+      if (shortest_ms == std::numeric_limits<uint64>::max())
+      {
+        usage(argv, "no tracks found: cannot determine "
+                    "the shortest track to truncate to");
+      }
+
       t1 = shortest_ms;
+    }
+
+    // NOTE: t1 == 0 would silently disable the extraction
+    // (extractTimeSegment_ is t0_ < t1_), so this is an error:
+    if (truncateOffsetMsec < 0 &&
+        uint64(-truncateOffsetMsec) >= t1)
+    {
+      usage(argv, "--truncate-offset-msec results in "
+                  "a non-positive truncation point");
     }
 
     t1 += truncateOffsetMsec;
