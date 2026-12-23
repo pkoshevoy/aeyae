@@ -1746,7 +1746,7 @@ namespace yae
     DVR::TStreamPtr stream_ptr = stream_.lock();
     if (stream_ptr)
     {
-      HDHomeRun::TSessionPtr session_ptr = stream_ptr->session_;
+      HDHomeRun::TSessionPtr session_ptr = stream_ptr->session();
 
       YAE_EXPECT(session_ptr);
       if (!session_ptr)
@@ -1795,10 +1795,10 @@ namespace yae
     PacketHandler & packet_handler = *packet_handler_;
     packet_handler.session_.reset(new PacketHandler::Session());
 
-    if (session_)
+    if (session_ptr)
     {
       std::ostringstream oss;
-      std::string tuner_name = session_->tuner_name();
+      std::string tuner_name = session_ptr->tuner_name();
       oss << tuner_name << " " << frequency << " Hz";
 
       std::string channels = dvr_.get_channels_str(frequency_);
@@ -2808,6 +2808,17 @@ namespace yae
   {}
 
   //----------------------------------------------------------------
+  // get_stream_session
+  //
+  static inline HDHomeRun::TSessionPtr
+  get_stream_session(const DVR::TStreamPtr & stream_ptr)
+  {
+    HDHomeRun::TSessionPtr session_ptr =
+      stream_ptr ? stream_ptr->session() : HDHomeRun::TSessionPtr();
+    return session_ptr;
+  }
+
+  //----------------------------------------------------------------
   // UpdateProgramGuide::execute
   //
   void
@@ -2869,9 +2880,7 @@ namespace yae
         dvr_.capture_stream(frequency, sample_dur) :
         dvr_.get_existing_stream(frequency);
 
-      HDHomeRun::TSessionPtr session_ptr =
-        stream_ptr ? stream_ptr->session_ : HDHomeRun::TSessionPtr();
-
+      HDHomeRun::TSessionPtr session_ptr = get_stream_session(stream_ptr);
       if (stream_ptr && session_ptr)
       {
         std::string device_name = session_ptr->device_name();
@@ -3023,9 +3032,10 @@ namespace yae
     boost::unique_lock<boost::mutex> lock(mutex_);
     TStreamPtr stream_ptr = stream_[frequency].lock();
 
-    if (stream_ptr && stream_ptr->session_)
+    HDHomeRun::TSessionPtr stream_session = get_stream_session(stream_ptr);
+    if (stream_session)
     {
-      YAE_ASSERT(stream_ptr->session_ != session_ptr);
+      YAE_ASSERT(stream_session != session_ptr);
 
       // do not interfere with an existing session:
       return DVR::TStreamPtr();
@@ -3033,8 +3043,8 @@ namespace yae
 
     stream_ptr.reset(new Stream(*this, session_ptr, frequency));
     Stream & stream = *stream_ptr;
-    HDHomeRun::Session & session = *stream.session_;
-    session.extend(TTime::now() + duration);
+    stream_session = stream.session();
+    stream_session->extend(TTime::now() + duration);
 
     TWorkerPtr & worker_ptr = stream_worker_[frequency];
     if (!worker_ptr)
@@ -3056,8 +3066,9 @@ namespace yae
   {
     boost::unique_lock<boost::mutex> lock(mutex_);
     TStreamPtr stream_ptr = stream_[frequency].lock();
+    HDHomeRun::TSessionPtr session_ptr = get_stream_session(stream_ptr);
 
-    if (!stream_ptr || !stream_ptr->session_)
+    if (!session_ptr)
     {
       // start a new session:
       std::set<std::string> enabled_tuners;
@@ -3068,8 +3079,7 @@ namespace yae
       }
 
       uint32_t freq_hz = boost::lexical_cast<uint32_t>(frequency);
-      HDHomeRun::TSessionPtr session_ptr =
-        hdhr_.open_session(enabled_tuners, freq_hz);
+      session_ptr = hdhr_.open_session(enabled_tuners, freq_hz);
       if (!session_ptr)
       {
         // no tuners available:
@@ -3083,7 +3093,7 @@ namespace yae
     }
 
     Stream & stream = *stream_ptr;
-    HDHomeRun::Session & session = *stream.session_;
+    HDHomeRun::Session & session = *session_ptr;
 
     if (session.exclusive())
     {

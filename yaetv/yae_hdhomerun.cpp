@@ -462,7 +462,7 @@ namespace yae
     std::string cache_dir_;
 
     // keep track of existing sessions, but don't extend their lifetime:
-    std::map<std::string, yae::weak_ptr<HDHomeRun::Session> > sessions_;
+    std::map<std::string, boost::weak_ptr<HDHomeRun::Session> > sessions_;
 
     // keep track of known devices, to avoid spamming the log:
     std::set<std::string> known_device_names_;

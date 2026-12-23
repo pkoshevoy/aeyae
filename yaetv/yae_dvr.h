@@ -488,7 +488,7 @@ namespace yae
       typedef boost::shared_ptr<Stream> TStreamPtr;
 
       Stream(DVR & dvr,
-             const yae::HDHomeRun::TSessionPtr & session_ptr,
+             const HDHomeRun::TSessionPtr & session_ptr,
              const std::string & frequency);
       ~Stream();
 
@@ -502,11 +502,16 @@ namespace yae
       virtual const std::string & id() const
       { return frequency_; }
 
+      inline HDHomeRun::TSessionPtr session() const
+      { return session_.lock(); }
+
       DVR & dvr_;
       yae::TWorkerPtr worker_;
-      yae::HDHomeRun::TSessionPtr session_;
       std::string frequency_;
       TPacketHandlerPtr packet_handler_;
+
+    protected:
+      yae::AtomicPtr<HDHomeRun::Session> session_;
     };
 
     //----------------------------------------------------------------

@@ -40,7 +40,7 @@ namespace yae
   //----------------------------------------------------------------
   // TunerDevicePtr
   //
-  typedef yae::shared_ptr<TunerDevice> TunerDevicePtr;
+  typedef boost::shared_ptr<TunerDevice> TunerDevicePtr;
 
 
   //----------------------------------------------------------------
@@ -118,7 +118,7 @@ namespace yae
     //----------------------------------------------------------------
     // TSessionPtr
     //
-    typedef yae::shared_ptr<Session> TSessionPtr;
+    typedef boost::shared_ptr<Session> TSessionPtr;
 
     // grab any tuner (if available), capable of tuning to a given frequency:
     TSessionPtr open_session(const std::set<std::string> & enabled_tuners,
