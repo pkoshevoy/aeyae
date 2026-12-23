@@ -51,7 +51,15 @@ namespace yae
       footprint_(NULL),
 #endif
       shared_(0),
-      weak_(0)
+      // one reserved weak reference is held by the strong ownership itself:
+      // as long as that reservation is outstanding weak_ can not cross zero,
+      // so destroy_data_ptr() runs exactly once and the control block is
+      // deleted by whoever takes weak_ from 1 to 0 - either the last strong
+      // release in decrement_shared() or, when weak references outlive the
+      // object, the last decrement_weak().  A plain check of the other
+      // counter is not enough: each decrement only sees it as it happens
+      // to be at that moment.
+      weak_(1)
     {}
 
     virtual ~ref_count_base() {}
@@ -74,6 +82,34 @@ namespace yae
     inline std::size_t weak() const YAE_NOEXCEPT
     { return static_cast<std::size_t>(weak_); }
 
+    inline bool increment_shared_if_alive() YAE_NOEXCEPT
+    {
+      // the only safe way to promote a weak_ptr: a plain check-then-increment
+      // can bump shared_ back to 1 after the object was already destroyed
+#ifdef YAE_USE_BOOST_ATOMICS
+      std::size_t num_shared = shared_.load();
+      while (num_shared)
+      {
+        if (shared_.compare_exchange_weak(num_shared, num_shared + 1))
+        {
+          return true;
+        }
+      }
+      return false;
+#else
+      _Atomic_word num_shared = __atomic_load_n(&shared_, __ATOMIC_RELAXED);
+      while (num_shared && !__atomic_compare_exchange_n(&shared_,
+                                                        &num_shared,
+                                                        num_shared + 1,
+                                                        true,
+                                                        __ATOMIC_RELAXED,
+                                                        __ATOMIC_RELAXED))
+      {}
+
+      return num_shared != 0;
+#endif
+    }
+
     inline void increment_shared() YAE_NOEXCEPT
     {
 #ifdef YAE_USE_BOOST_ATOMICS
@@ -92,8 +128,6 @@ namespace yae
 
     inline void decrement_shared() YAE_NOEXCEPT
     {
-      assert(shared_ > 0);
-
 #if defined(YAE_ENABLE_MEMORY_FOOTPRINT_ANALYSIS)
       if (footprint_ && footprint_->name() == "yae::AsyncTaskQueue::Task")
       {
@@ -106,8 +140,29 @@ namespace yae
 #else
       _Atomic_word num_shared = YAE_EXCHANGE_AND_ADD(&shared_, -1) - 1;
 #endif
-      react_if_no_longer_referenced(static_cast<std::size_t>(num_shared),
-                                    static_cast<std::size_t>(weak_));
+
+      if (!num_shared)
+      {
+        // shared_ reaches zero exactly once, so the data object is
+        // destroyed exactly once and never from a weak_ptr release:
+        destroy_data_ptr();
+
+        // release the reserved weak reference held on behalf of strong
+        // ownership; the data object's destructor may have dropped its
+        // own weak references already, but those decrements could not
+        // cross zero while this reservation was outstanding, so whoever
+        // finally takes weak_ to zero - here or in decrement_weak() -
+        // owns the unique delete of the control block:
+#ifdef YAE_USE_BOOST_ATOMICS
+        std::size_t num_weak = --weak_;
+#else
+        _Atomic_word num_weak = YAE_EXCHANGE_AND_ADD(&weak_, -1) - 1;
+#endif
+        if (!num_weak)
+        {
+          delete this;
+        }
+      }
     }
 
     inline void increment_weak() YAE_NOEXCEPT
@@ -128,8 +183,6 @@ namespace yae
 
     inline void decrement_weak() YAE_NOEXCEPT
     {
-      assert(weak_ > 0);
-
 #if defined(YAE_ENABLE_MEMORY_FOOTPRINT_ANALYSIS)
       if (footprint_ && footprint_->name() == "yae::AsyncTaskQueue::Task")
       {
@@ -142,31 +195,22 @@ namespace yae
 #else
       _Atomic_word num_weak = YAE_EXCHANGE_AND_ADD(&weak_, -1) - 1;
 #endif
-      react_if_no_longer_referenced(static_cast<std::size_t>(shared_),
-                                    static_cast<std::size_t>(num_weak));
+      if (!num_weak)
+      {
+        // weak_ crosses zero exactly once across all threads.  Because the
+        // reserved weak reference of decrement_shared() is part of weak_,
+        // this can only happen after the data object was destroyed there,
+        // i.e. the weak references outlived the last strong owner:
+        delete this;
+      }
     }
 
+  protected:
     virtual void destroy_data_ptr() YAE_NOEXCEPT = 0;
 
 #if defined(YAE_ENABLE_MEMORY_FOOTPRINT_ANALYSIS)
     TFootprint * footprint_;
 #endif
-
-  protected:
-    inline void
-    react_if_no_longer_referenced(std::size_t num_shared,
-                                  std::size_t num_weak) YAE_NOEXCEPT
-    {
-      if (!num_shared)
-      {
-        destroy_data_ptr();
-
-        if (!num_weak)
-        {
-          delete this;
-        }
-      }
-    }
 
 #ifdef YAE_USE_BOOST_ATOMICS
     boost::atomic<std::size_t> shared_;
@@ -300,12 +344,11 @@ namespace yae
 
     ref_count<TBase> * ref_counter_;
 
-    // this is the mechanism for obtaining a shared_ptr from a weak_ptr
+    // this is the mechanism for obtaining a shared_ptr from a weak_ptr,
+    // which is called when increment_shared_if_alive succeeds:
     explicit shared_ptr(ref_count<TBase> * shared_ref_counter):
       ref_counter_(shared_ref_counter)
-    {
-      ref_counter_->increment_shared();
-    }
+    {}
 
   public:
     typedef TBase base_type;
@@ -338,9 +381,13 @@ namespace yae
 
 #if __cplusplus >= 201103L
     shared_ptr(shared_ptr&& from_ptr):
-      ref_counter_(from_ptr.ref_counter_)
+      ref_counter_(new ref_counter())
     {
+      // the placeholder this handle is left with must be self-balancing,
+      // like the one of the default constructor: from_ptr's destructor
+      // runs decrement_shared() on it:
       ref_counter_->increment_shared();
+      this->swap(from_ptr);
     }
 #endif
 
@@ -487,7 +534,10 @@ namespace yae
     weak_ptr():
       ref_counter_(new ref_counter())
     {
-      ref_counter_->increment_weak();
+      // the reserved weak reference of a fresh control block doubles as the
+      // single reference of the placeholder: it is the last decrement_weak()
+      // that deletes the block, since no decrement_shared() ever runs on it
+      // (a placeholder never has a strong owner):
     }
 
     weak_ptr(const weak_ptr & from_ptr):
@@ -500,7 +550,8 @@ namespace yae
     weak_ptr(const shared_ptr<TFrom, TBase, TDeallocator> & from_ptr):
       ref_counter_(new ref_counter())
     {
-      ref_counter_->increment_weak();
+      // operator= below swaps the placeholder out and releases it with a
+      // single decrement_weak(), its reserved reference being its own:
       this->operator=(from_ptr.template cast<TData>());
     }
 
@@ -508,7 +559,6 @@ namespace yae
     weak_ptr(const weak_ptr<TFrom, TBase, TDeallocator> & from_ptr):
       ref_counter_(new ref_counter())
     {
-      ref_counter_->increment_weak();
       this->operator=(from_ptr.template cast<TData>());
     }
 
@@ -571,14 +621,20 @@ namespace yae
     { this->operator=(weak_ptr()); }
 
     inline shared_ptr_type lock() const
-    { return shared_ptr_type(ref_counter_); }
+    {
+      return
+        ref_counter_->increment_shared_if_alive() ?
+        shared_ptr_type(ref_counter_) :
+        shared_ptr_type();
+    }
 
     template <typename TCast>
     weak_ptr<TCast, TBase, TDeallocator> cast() const
     {
       weak_ptr<TCast, TBase, TDeallocator> cast_ptr;
 
-      TData * data = static_cast<TData *>(ref_counter_->ptr_);
+      shared_ptr_type tmp = this->lock();
+      TData * data = static_cast<TData *>(tmp.get());
       TCast * cast = dynamic_cast<TCast *>(data);
 
       if (cast)
