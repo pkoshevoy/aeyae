@@ -21,6 +21,7 @@ YAE_DISABLE_DEPRECATION_WARNINGS
 // boost library:
 #ifndef Q_MOC_RUN
 #include <boost/algorithm/string.hpp>
+#include <boost/date_time/posix_time/posix_time_types.hpp>
 #include <boost/shared_ptr.hpp>
 #include <boost/thread.hpp>
 #endif
@@ -385,5 +386,60 @@ namespace yae
     va_end(args);
 
     yae::logger().deliver(priority, source, message.c_str());
+  }
+
+
+  //----------------------------------------------------------------
+  // TLogGateState
+  //
+  namespace
+  {
+    struct TLogGateState
+    {
+      TLogGateState():
+        suppressed_(0)
+      {}
+
+      unsigned suppressed_;
+      boost::posix_time::ptime window_end_; // special when unseen site
+    };
+
+    boost::mutex g_log_gate_mutex;
+    std::map<std::pair<const char *, int>, TLogGateState> g_log_gates;
+  }
+
+  //----------------------------------------------------------------
+  // LogGate::LogGate
+  //
+  LogGate::LogGate(const char * file, int line, unsigned window_sec):
+    result_(kSuppress),
+    suppressed_(0)
+  {
+    boost::mutex::scoped_lock lock(g_log_gate_mutex);
+
+    TLogGateState & state = g_log_gates[std::make_pair(file, line)];
+    boost::posix_time::ptime now =
+      boost::posix_time::microsec_clock::universal_time();
+
+    if (state.window_end_.is_special())
+    {
+      // first occurrence at this source location:
+      result_ = kReport;
+      state.window_end_ = now + boost::posix_time::seconds(window_sec);
+    }
+    else if (now >= state.window_end_)
+    {
+      // report window elapsed: report the accumulated suppression count:
+      suppressed_ = state.suppressed_;
+      state.suppressed_ = 0;
+      result_ = kReportSummary;
+      state.window_end_ = now + boost::posix_time::seconds(window_sec);
+    }
+    else
+    {
+      // within the current report window: suppress and count:
+      ++state.suppressed_;
+      result_ = kSuppress;
+    }
   }
 }

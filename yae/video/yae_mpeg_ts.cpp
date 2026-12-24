@@ -5571,9 +5571,20 @@ namespace yae
       catch (const std::exception & e)
       {
 #ifndef NDEBUG
-        yae_elog("%sfailed to load PESPacket: %s",
-                 log_prefix_.c_str(),
-                 e.what());
+        yae::LogGate gate(__FILE__, __LINE__);
+        if (gate.result_ == yae::LogGate::kReport)
+        {
+          yae_elog("%sfailed to load PESPacket: %s",
+                   log_prefix_.c_str(),
+                   e.what());
+        }
+        else if (gate.result_ == yae::LogGate::kReportSummary)
+        {
+          yae_elog("%sfailed to load PESPacket: suppressed %u "
+                   "occurrences since the last report",
+                   log_prefix_.c_str(),
+                   gate.suppressed_);
+        }
 #else
         (void)e;
 #endif
@@ -5672,7 +5683,8 @@ namespace yae
       id_(id),
       bucket_(1 + 24 / 3),
       network_pid_(0),
-      stt_error_(0)
+      stt_error_(0),
+      tei_error_(0)
     {}
 
     //----------------------------------------------------------------
@@ -5683,9 +5695,34 @@ namespace yae
     {
       YAE_TIMESHEET_PROBE(probe, timesheet_, "Context", "push");
 
-#ifndef NDEBUG
-      YAE_EXPECT(!pkt.transport_error_indicator_);
-#endif
+      if (pkt.transport_error_indicator_)
+      {
+        // A packet flagged with transport_error_indicator_ carries
+        // corrupt data, which happens when the tuner's RF lock is
+        // marginal; drop it instead of feeding garbage to the PES
+        // reassembler, and reset the previous packet tracking for
+        // this PID so that the dropped packet does not look like a
+        // continuity counter discontinuity:
+        ++tei_error_;
+
+        yae::LogGate gate(__FILE__, __LINE__);
+        if (gate.result_ == yae::LogGate::kReport)
+        {
+          yae_wlog("%sdiscarding TSPacket with transport_error_indicator",
+                   log_prefix_.c_str());
+        }
+        else if (gate.result_ == yae::LogGate::kReportSummary)
+        {
+          yae_wlog("%sdiscarded %u more TSPackets with "
+                   "transport_error_indicator (total: %u)",
+                   log_prefix_.c_str(),
+                   gate.suppressed_,
+                   tei_error_);
+        }
+
+        prev_[pkt.pid_] = TSPacket();
+        return;
+      }
 
       // In transport streams, duplicate packets may be sent as two,
       // and only two, consecutive transport stream packets of the
@@ -5731,10 +5768,21 @@ namespace yae
         {
 #ifndef  NDEBUG
           // discontinuity detected, dump the payload:
-          yae_wlog("%sdetected TSPacket discontinuity, prev: %u, curr: %u",
-                   log_prefix_.c_str(),
-                   prev.continuity_counter_,
-                   pkt.continuity_counter_);
+          yae::LogGate gate(__FILE__, __LINE__);
+          if (gate.result_ == yae::LogGate::kReport)
+          {
+            yae_wlog("%sdetected TSPacket discontinuity, prev: %u, curr: %u",
+                     log_prefix_.c_str(),
+                     prev.continuity_counter_,
+                     pkt.continuity_counter_);
+          }
+          else if (gate.result_ == yae::LogGate::kReportSummary)
+          {
+            yae_wlog("%sTSPacket discontinuity: suppressed %u "
+                     "occurrences since the last report",
+                     log_prefix_.c_str(),
+                     gate.suppressed_);
+          }
 #endif
           pes_[pkt.pid_].clear();
         }

@@ -79,12 +79,28 @@
 //----------------------------------------------------------------
 // YAE_THROW_IF
 //
+// NOTE: the error report is throttled per source location by
+// yae::LogGate: the first occurrence at a given source location is
+// reported in full, with a stacktrace, further occurrences within
+// the report window are suppressed and counted, and once per window
+// a summary report is emitted; the exception is always thrown:
+//
 #define YAE_THROW_IF(expr) if ((expr)) do {                          \
-      yae::log(yae::TLog::kError,                                    \
-               __FILE__ ":" YAE_STR(__LINE__),                       \
-               "%s, stacktrace:\n%s",                                \
-               YAE_STR(expr),                                        \
-               yae::get_stacktrace_str().c_str());                   \
+      yae::LogGate gate(__FILE__, __LINE__);                         \
+      if (gate.result_ == yae::LogGate::kReport) {                   \
+        yae::log(yae::TLog::kError,                                  \
+                 __FILE__ ":" YAE_STR(__LINE__),                     \
+                 "%s, stacktrace:\n%s",                              \
+                 YAE_STR(expr),                                      \
+                 yae::get_stacktrace_str().c_str());                 \
+      }                                                              \
+      else if (gate.result_ == yae::LogGate::kReportSummary) {       \
+        yae::log(yae::TLog::kError,                                  \
+                 __FILE__ ":" YAE_STR(__LINE__),                     \
+                 "%s, suppressed %u occurrences since the last "     \
+                 "report",                                           \
+                 YAE_STR(expr), gate.suppressed_);                   \
+      }                                                              \
       throw std::runtime_error(YAE_STR(expr));   \
     } while (false)
 

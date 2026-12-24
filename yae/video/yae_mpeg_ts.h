@@ -2887,6 +2887,9 @@ namespace yae
       STTSectionPtr stt_;
       int64_t stt_error_;
 
+      // number of TSPackets discarded due to transport_error_indicator:
+      unsigned tei_error_;
+
       // keep track of previous packet per PID
       // so we can properly handle duplicate packets
       // and detect continuity counter discontinuities:

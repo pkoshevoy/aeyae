@@ -875,6 +875,50 @@ namespace yae
         stop_stream.reset(new StopStream(session_ptr));
       }
 
+      // When the tuner fails to lock onto the frequency the stream it
+      // produces is garbage; capturing anyway only floods the demuxer
+      // with parse errors. The tuner needs a moment to acquire lock
+      // after a channel change, so give it a few seconds and give up
+      // if the lock never materializes:
+      {
+        hdhomerun_tuner_status_t lock_status;
+        bool tuner_locked = false;
+        for (int poll = 0; poll < 16; ++poll) // up to 4 seconds
+        {
+          if (hdhomerun_device_get_tuner_status(hd,
+                                                NULL,
+                                                &lock_status) <= 0)
+          {
+            YAE_THROW("%p %s %s Hz, failed to get tuner status",
+                      this,
+                      tuner_name.c_str(),
+                      frequency.c_str());
+          }
+
+          if (lock_status.lock_unsupported ||
+              strcmp(lock_status.lock_str, "none") != 0)
+          {
+            tuner_locked = true;
+            break;
+          }
+
+          msleep_approx(250);
+        }
+
+        if (!tuner_locked)
+        {
+          YAE_THROW("%p %s %s Hz, tuner failed to lock: %s, ss: %u, "
+                    "snq: %u, seq: %u",
+                    this,
+                    tuner_name.c_str(),
+                    frequency.c_str(),
+                    lock_status.lock_str,
+                    lock_status.signal_strength,
+                    lock_status.signal_to_noise_quality,
+                    lock_status.symbol_error_quality);
+        }
+      }
+
       char * status_str = NULL;
       hdhomerun_tuner_status_t status;
       if (hdhomerun_device_get_tuner_status(hd,
@@ -957,6 +1001,20 @@ namespace yae
           // update tuner status for current session:
           session.set_tuner_status(status);
           time_of_last_status = now;
+
+          // a marginal RF lock can degrade to no lock mid-capture:
+          // the device reports it via the tuner status string, with
+          // lock=none and zero packets per second:
+          if (strcmp(status.lock_str, "none") == 0 &&
+              status.packets_per_second == 0)
+          {
+            yae_wlog("%p %s %s Hz, lost tuner lock, status: %s",
+                     this,
+                     tuner_name.c_str(),
+                     frequency.c_str(),
+                     status_str ? status_str : status.lock_str);
+            break;
+          }
         }
 
         if (buffer)

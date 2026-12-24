@@ -190,6 +190,32 @@ namespace yae
   YAE_API void
   log(int priority, const char * source, const char * format, ...);
 
+  //----------------------------------------------------------------
+  // LogGate
+  //
+  // Throttle for repetitive error reports, keyed by source location:
+  // the first occurrence of an error at a given source location is
+  // reported in full; further occurrences within the report window
+  // are suppressed and counted; once the report window elapses a
+  // single summary report is emitted with the number of suppressed
+  // occurrences.
+  //
+  struct YAE_API LogGate
+  {
+    enum TResult
+    {
+      kSuppress,       // do not log this occurrence
+      kReport,         // log this occurrence in full
+      kReportSummary   // log a summary covering the suppressed
+                       // occurrences accumulated so far
+    };
+
+    LogGate(const char * file, int line, unsigned windowSec = 10);
+
+    TResult result_;
+    unsigned suppressed_; // occurrences suppressed since the last report
+  };
+
 }
 
 
