@@ -96,6 +96,21 @@ namespace yae
         }
       }
       return false;
+#elif defined(__APPLE__) && defined(_ARCH_PPC) && defined(__GNUC__) && \
+      (__GNUC__ == 4) && (__GNUC_MINOR__ <= 2) && !defined(__clang__)
+      // NOTE: __atomic_* builtins arrived in gcc 4.7; on the OS X 10.4
+      // toolchain (gcc 4.0.1) fall back to the legacy __sync_* builtins:
+      // they act as full memory barriers, which is conservative (and
+      // always correct on powerpc), just not as fast as __atomic_*:
+      _Atomic_word num_shared = shared_;
+      while (num_shared && !__sync_bool_compare_and_swap(&shared_,
+                                                         num_shared,
+                                                         num_shared + 1))
+      {
+        num_shared = shared_;
+      }
+
+      return num_shared != 0;
 #else
       _Atomic_word num_shared = __atomic_load_n(&shared_, __ATOMIC_RELAXED);
       while (num_shared && !__atomic_compare_exchange_n(&shared_,
