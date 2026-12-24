@@ -310,11 +310,6 @@ namespace yae
             try
             {
               task->run();
-
-              if (todo.callback_)
-              {
-                todo.callback_(task, todo.context_);
-              }
             }
             catch (const std::exception & e)
             {
@@ -323,6 +318,22 @@ namespace yae
             catch (...)
             {
               yae_error << "AsyncTaskQueue unexpected task exception";
+            }
+
+            if (todo.callback_)
+            {
+              try
+              {
+                todo.callback_(task, todo.context_);
+              }
+              catch (const std::exception & e)
+              {
+                yae_error << "AsyncTaskQueue callback exception: " << e.what();
+              }
+              catch (...)
+              {
+                yae_error << "AsyncTaskQueue unexpected callback exception";
+              }
             }
 
             lock.lock();

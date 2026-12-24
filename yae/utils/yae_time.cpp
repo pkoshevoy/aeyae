@@ -2569,7 +2569,7 @@ namespace yae
       const TTime & prev = dts_.back();
 
       bool monotonically_increasing = !(prev > dts);
-      YAE_ASSERT(monotonically_increasing);
+      YAE_EXPECT(monotonically_increasing);
 
       TTime dt = monotonically_increasing ? dts - prev : prev - dts;
       TTime msec(dt.get(1000), 1000);
