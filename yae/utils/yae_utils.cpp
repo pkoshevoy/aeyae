@@ -741,6 +741,94 @@ namespace yae
     return std::string();
   }
 
+
+  //----------------------------------------------------------------
+  // is_rfc_3986_unreserved_character
+  //
+  static inline bool
+  is_rfc_3986_unreserved_character(uint8_t b)
+  {
+    return ('A' <= b && b <= 'Z' ||
+            'a' <= b && b <= 'z' ||
+            '0' <= b && b <= '9' ||
+            b == '-' ||
+            b == '.' ||
+            b == '_' ||
+            b == '~');
+  }
+
+  //----------------------------------------------------------------
+  // url_encode
+  //
+  // https://en.wikipedia.org/wiki/Percent-encoding
+  //
+  std::string
+  url_encode(const std::string & path)
+  {
+    if (path.empty())
+    {
+      return path;
+    }
+
+    std::ostringstream oss;
+    const uint8_t * str = (uint8_t *)&(path[0]);
+    const uint8_t * end = str + path.size();
+    while (str < end)
+    {
+      if (yae::is_rfc_3986_unreserved_character(*str) || *str == '/')
+      {
+        oss << *str;
+      }
+      else
+      {
+        oss << '%' << yae::to_hex_uc(*str);
+      }
+      ++str;
+    }
+
+    return oss.str();
+  }
+
+  //----------------------------------------------------------------
+  // url_decode
+  //
+  // inverse of url_encode
+  //
+  std::string
+  url_decode(const std::string & encoded)
+  {
+    if (encoded.empty())
+    {
+      return encoded;
+    }
+
+    std::ostringstream oss;
+    const uint8_t * str = (uint8_t *)&(encoded[0]);
+    const uint8_t * end = str + encoded.size();
+    char origin_hi = 0;
+    char origin_lo = 0;
+
+    while (str < end)
+    {
+      char b = *str;
+      ++str;
+
+      if ((b == '%') &&
+          (end - str) >= 2 &&
+          (origin_hi = yae::is_hex_nibble(str[0])) &&
+          (origin_lo = yae::is_hex_nibble(str[1])))
+      {
+        b = ((str[0] - origin_hi) << 4) | (str[1] - origin_lo);
+        str += 2;
+      }
+
+      oss << b;
+    }
+
+    return oss.str();
+  }
+
+
   //----------------------------------------------------------------
   // split
   //

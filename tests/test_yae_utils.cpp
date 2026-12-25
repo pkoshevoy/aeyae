@@ -123,3 +123,75 @@ BOOST_AUTO_TEST_CASE(yae_time_arithmetic)
   BOOST_CHECK(t1.time_ == 2421670 && t1.base_ == 48000);
   BOOST_CHECK(t1.get(1000) == 50451);
 }
+
+
+BOOST_AUTO_TEST_CASE(yae_url_encode)
+{
+  std::string original =
+    "/Volume/yaetv-hd/yaetv/07.01/"
+    "Are You Being Served?/"
+    "20261001-2203 07.01 Are You Being Served?.mpg";
+
+  std::string encoded = yae::url_encode(original);
+  BOOST_CHECK(encoded != original);
+
+  // the encoded form must be safe as a URI path: no spaces, no '?',
+  // '#' or '&' left unescaped:
+  BOOST_CHECK(encoded.find(' ') == std::string::npos);
+  BOOST_CHECK(encoded.find('?') == std::string::npos);
+  BOOST_CHECK(encoded.find('#') == std::string::npos);
+  BOOST_CHECK(encoded.find('&') == std::string::npos);
+
+  std::string decoded = yae::url_decode(encoded);
+  BOOST_CHECK(decoded == original);
+
+  // exact escaping for the characters that broke thumbnails:
+  BOOST_CHECK(yae::url_encode("A B?C") == "A%20B%3FC");
+
+  // every escape must be exactly two hex digits, including low and
+  // zero bytes: the value-based to_hex_uc() overload used to emit
+  // "A" for 0x0A and "" for 0x00, corrupting adjacent characters:
+  std::string ctrl;
+  ctrl += 'A';
+  ctrl += (char) 0x0A;  // \n
+  ctrl += 'B';
+  ctrl += (char) 0x00;  // NUL
+  ctrl += 'C';
+  ctrl += (char) 0x0F;
+  ctrl += (char) 0x80;
+  ctrl += (char) 0xFF;
+  BOOST_CHECK(yae::url_encode(ctrl) == "A%0A" "B%00" "C%0F%80%FF");
+  BOOST_CHECK(yae::url_decode(yae::url_encode(ctrl)) == ctrl);
+
+  // a literal '%' in a file name must survive the round trip:
+  std::string pct = "100% sure.mpg";
+  BOOST_CHECK(yae::url_encode(pct) == "100%25%20sure.mpg");
+  BOOST_CHECK(yae::url_decode(yae::url_encode(pct)) == pct);
+
+  // RFC 3986 unreserved characters and '/' pass through untouched:
+  BOOST_CHECK(yae::url_encode("a-z0.9_A~z/B") == "a-z0.9_A~z/B");
+}
+
+
+BOOST_AUTO_TEST_CASE(yae_to_hex_width)
+{
+  // the value-based to_hex() must encode the bytes of the given data,
+  // always sizeof(TData) * 2 zero-padded digits, never the minimally
+  // printed numeric value ("a" for 0x0A, "" for 0):
+  BOOST_CHECK(yae::to_hex((uint8_t) 0x0A) == "0a");
+  BOOST_CHECK(yae::to_hex_uc((uint8_t) 0x0A) == "0A");
+  BOOST_CHECK(yae::to_hex((uint8_t) 0x00) == "00");
+  BOOST_CHECK(yae::to_hex_uc((uint8_t) 0xFF) == "FF");
+
+  BOOST_CHECK(yae::to_hex((uint16_t) 0x000F) == "000f");
+  BOOST_CHECK(yae::to_hex<uint16_t>(0x1FFF) == "1fff");
+  BOOST_CHECK(yae::to_hex_uc((uint16_t) 0x0000) == "0000");
+
+  BOOST_CHECK(yae::to_hex((uint32_t) 0xDEADBEEF) == "deadbeef");
+  BOOST_CHECK(yae::to_hex((uint32_t) 0x00000001) == "00000001");
+
+  // for a single byte, value-based form agrees with the buffer-based
+  // overload (which is byte-order agnostic only for 1-byte buffers):
+  uint8_t b = 0x0F;
+  BOOST_CHECK(yae::to_hex_uc(b) == yae::to_hex_uc(&b, sizeof(b)));
+}

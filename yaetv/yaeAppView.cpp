@@ -4490,7 +4490,7 @@ namespace yae
                                               16.0 / 9.0);
 
         std::string path = rec.get_filepath(dvr_->basedir_, ".mpg");
-        std::string url = "image://thumbnails/" + path;
+        std::string url = "image://thumbnails/" + yae::url_encode(path);
         thumbnail.url_ = TVarRef::constant(QString::fromUtf8(url.c_str()));
 
         Rectangle & badge_bg = inner.addNew<Rectangle>("badge_bg");

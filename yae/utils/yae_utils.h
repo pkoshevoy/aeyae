@@ -1329,6 +1329,9 @@ namespace yae
   //----------------------------------------------------------------
   // to_hex
   //
+  // This always emits exactly sizeof(TData) * 2 hex digits,
+  // in Big Endian order
+  //
   template <typename TData, bool lower_case>
   std::string
   to_hex(TData data)
@@ -1337,17 +1340,17 @@ namespace yae
     static const char * alphabet =
       lower_case ? "0123456789abcdef" : "0123456789ABCDEF";
 
+    // NOTE: loops a fixed number of times so that the entire bit
+    // pattern of data is encoded, regardless of its value or sign:
     char tmp[sizeof(TData) * 2] = { '0' };
-    std::size_t i = 0;
-    while (data)
+    for (std::size_t i = 0; i < max; ++i)
     {
       unsigned char h = data & 0xF;
       data >>= 4;
       tmp[max - i - 1] = alphabet[h];
-      i++;
     }
 
-    return std::string(tmp + (max - i), tmp + max);
+    return std::string(tmp, tmp + max);
   }
 
   //----------------------------------------------------------------
@@ -1403,6 +1406,30 @@ namespace yae
     yae::Data data;
     data.load_hex(hex_str);
     return data;
+  }
+
+  //----------------------------------------------------------------
+  // is_hex_nibble
+  //
+  // returns non-zero origin offset to subtract from ch
+  // to recover the nibble value... returns 0 if ch is not
+  // a valid hex nibble representation:
+  //
+  inline char is_hex_nibble(char ch)
+  {
+    return
+      (ch >= '0' && ch <= '9') ? ('0' - 0):
+      (ch >= 'A' && ch <= 'F') ? ('A' - 10):
+      (ch >= 'a' && ch <= 'f') ? ('a' - 10):
+      0;
+  }
+
+  //----------------------------------------------------------------
+  // is_hex
+  //
+  inline bool is_hex(char hi, char lo)
+  {
+    return is_hex_nibble(hi) && is_hex_nibble(lo);
   }
 
   //----------------------------------------------------------------
@@ -1741,6 +1768,22 @@ namespace yae
       out.push_back((TByte)c);
     }
   }
+
+  //----------------------------------------------------------------
+  // url_encode
+  //
+  // https://en.wikipedia.org/wiki/Percent-encoding
+  //
+  YAE_API std::string
+  url_encode(const std::string & path_utf8);
+
+  //----------------------------------------------------------------
+  // url_decode
+  //
+  // inverse of url_encode
+  //
+  YAE_API std::string
+  url_decode(const std::string & url_encoded_path_utf8);
 
   //----------------------------------------------------------------
   // split
