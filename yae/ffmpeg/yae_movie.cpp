@@ -665,7 +665,12 @@ namespace yae
     context_->flags |= AVFMT_FLAG_ALLOW_CODEC_CHANGES;
 #endif
 
-    resourcePath_ = resourcePath ? resourcePath : "";
+    resourcePath_.clear();
+    if (resourcePath && *resourcePath)
+    {
+      resourcePath_ = yae::to_legal_path(resourcePath);
+    }
+
     int err = avformat_open_input(&context_,
                                   resourcePath_.c_str(),
                                   NULL, // AVInputFormat to force

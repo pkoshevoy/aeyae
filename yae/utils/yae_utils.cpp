@@ -83,6 +83,7 @@ namespace yae
     P6(0), P6(1), P6(1), P6(0)
   };
 
+
 #if defined(_WIN32) && !defined(__MINGW32__)
   //----------------------------------------------------------------
   // cstr_to_utf16
@@ -273,6 +274,232 @@ namespace yae
 #endif
   }
 
+
+  //----------------------------------------------------------------
+  // CharMap
+  //
+  // SFU (mapchars, legacy Windows Services for Unix) uses a
+  // direct 0xF000 + ASCII offset.
+  //
+  struct CharMap
+  {
+    char ascii_;
+    uint32_t unicode_;
+
+    CharMap(char ascii = 0, uint32_t unicode = 0)
+    {
+      this->assign(ascii, unicode);
+    }
+
+    inline void assign(char ascii, uint32_t unicode)
+    {
+      ascii_ = ascii;
+      unicode_ = unicode;
+    }
+  };
+
+  //----------------------------------------------------------------
+  // SFM (mapposix, default for SMB3)
+  //
+  // Services for Macintosh -- characters legal on macos and illegal
+  // on windows filesystem are remapped into unicode Private Use Area
+  //
+  // NOTE: ASCII control codes are mapped [0x01, 0x1F] --> [U+F001, U+F01F]
+  //
+  struct SFM
+  {
+    CharMap char_[10];
+
+    SFM()
+    {
+      char_[0].assign(0x22, 0xF020); // " double quote
+      char_[1].assign(0x2A, 0xF021); // * asterisk
+      char_[2].assign(0x3A, 0xF022); // : colon
+      char_[3].assign(0x3C, 0xF023); // < less than
+      char_[4].assign(0x3E, 0xF024); // > greater than
+      char_[5].assign(0x3F, 0xF025); // ? question mark
+      char_[6].assign(0x5C, 0xF026); // \ backslash
+      char_[7].assign(0x7C, 0xF027); // | pipe
+      char_[8].assign(0x20, 0xF028); // trailing space
+      char_[9].assign(0x2E, 0xF029); // trailing period
+    }
+
+    bool lookup(CharMap & found, char ascii, bool trailing) const
+    {
+      if (0x01 <= ascii && ascii <= 0x1F)
+      {
+        found.assign(ascii, 0xF000 + ascii);
+        return true;
+      }
+
+      for (uint8_t i = 0, n = trailing ? 10 : 8; i < n; ++i)
+      {
+        if (char_[i].ascii_ == ascii)
+        {
+          found = char_[i];
+          return true;
+        }
+      }
+
+      return false;
+    }
+  };
+
+  //----------------------------------------------------------------
+  // SFU (mapchars, legacy Windows Services for Unix)
+  //
+  // NOTE: uses a direct mapping 0xF000 + ASCII offset.
+  //
+  struct SFU
+  {
+    CharMap char_[7];
+
+    SFU()
+    {
+      char_[0].assign(0x2A, 0xF02A); // * asterisk
+      char_[1].assign(0x3A, 0xF03A); // : color
+      char_[2].assign(0x3C, 0xF03C); // < less than
+      char_[3].assign(0x3E, 0xF03E); // > greater than
+      char_[4].assign(0x3F, 0xF03F); // ? question mark
+      char_[5].assign(0x5C, 0xF05C); // \ backslash
+      char_[6].assign(0x7C, 0xF07C); // | pipe
+    }
+
+    bool lookup(CharMap & found, char ascii, bool trailing) const
+    {
+      (void)trailing;
+
+      for (uint8_t i = 0; i < 7; ++i)
+      {
+        if (char_[i].ascii_ == ascii)
+        {
+          found = char_[i];
+          return true;
+        }
+      }
+
+      return false;
+    }
+  };
+
+  //----------------------------------------------------------------
+  // filename_to
+  //
+  template <typename TMapping>
+  static std::string
+  filename_to(const std::string & filename_utf8)
+  {
+    static const TMapping mapping;
+    if (filename_utf8.empty())
+    {
+      return filename_utf8;
+    }
+
+    std::ostringstream oss;
+    const char * str = &filename_utf8[0];
+    const char * end = str + filename_utf8.size();
+    CharMap found;
+
+    while (str < end)
+    {
+      uint32_t uc = 0;
+      const char * i = str;
+
+      // NOTE: on success str is advanced forward by 1, 2, 3, or 4 bytes:
+      if (!yae::utf8_to_unicode(str, end, uc))
+      {
+        // not a utf-8 byte sequence:
+        ++str;
+      }
+      else if (uc < 0x80)
+      {
+        if (mapping.lookup(found, char(uc), str == end))
+        {
+          std::string txt;
+          yae::unicode_to_utf8(found.unicode_, txt);
+          oss << txt;
+          continue;
+        }
+      }
+
+      while (i < str)
+      {
+        oss << *i;
+        ++i;
+      }
+    }
+
+    return oss.str();
+  }
+
+  //----------------------------------------------------------------
+  // path_to
+  //
+  template <typename TMapping>
+  static fs::path
+  path_to(const fs::path & path)
+  {
+    fs::path out;
+    for (fs::path::iterator i = path.begin(); i != path.end(); ++i)
+    {
+      std::string src = i->string();
+      if (i == path.begin() && src.size() > 0 && src.back() == ':')
+      {
+        out = src;
+      }
+      else if (src == "/")
+      {
+        out /= "\\";
+      }
+      else
+      {
+        std::string tmp = filename_to<TMapping>(src);
+        out /= tmp;
+      }
+    }
+    return out;
+  }
+
+
+  //----------------------------------------------------------------
+  // to_sfm
+  //
+  std::string
+  to_sfm(const std::string & path_utf8)
+  {
+    std::string sfm_path = path_to<SFM>(path_utf8).string();
+    return sfm_path;
+  }
+
+  //----------------------------------------------------------------
+  // to_sfu
+  //
+  // SFU (mapchars, legacy Windows Services for Unix) uses a
+  // direct 0xF000 + ASCII offset.
+  //
+  std::string
+  to_sfu(const std::string & path_utf8)
+  {
+    std::string sfu_path = path_to<SFU>(path_utf8).string();
+    return sfu_path;
+  }
+
+#ifdef _WIN32
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // mkdir_utf8
+    //
+    bool
+    mkdir_utf8(const std::string & path_utf8)
+    {
+      std::wstring path_utf16 = utf8_to_utf16(path_utf8.c_str());
+      int err = _wmkdir(path_utf16.c_str());
+      return !err;
+    }
+  }
+#endif
+
   //----------------------------------------------------------------
   // mkdir_utf8
   //
@@ -280,12 +507,54 @@ namespace yae
   mkdir_utf8(const char * path_utf8)
   {
 #ifdef _WIN32
-    std::wstring path_utf16 = utf8_to_utf16(path_utf8);
-    int err = _wmkdir(path_utf16.c_str());
+    std::string given_path(path_utf8);
+    if (yae::win32::mkdir_utf8(given_path))
+    {
+      return true;
+    }
+
+    std::string sfm_path = to_sfm(given_path);
+    if (sfm_path != given_path &&
+        yae::win32::mkdir_utf8(sfm_path))
+    {
+      return true;
+    }
+
+    std::string sfu_path = to_sfu(given_path);
+    if (sfu_path != given_path &&
+        yae::win32::mkdir_utf8(sfu_path))
+    {
+      return true;
+    }
+
+    return false;
 #else
     int err = mkdir(path_utf8, S_IRWXU);
-#endif
     return !err;
+#endif
+  }
+
+  namespace helper
+  {
+    //----------------------------------------------------------------
+    // mkdir_p
+    //
+    bool
+    mkdir_p(const std::string & path_utf8)
+    {
+      fs::path path(path_utf8);
+      try
+      {
+        fs::create_directories(path);
+      }
+      catch (...)
+      {
+        return false;
+      }
+
+      bool exists = fs::is_directory(path);
+      return exists;
+    }
   }
 
   //----------------------------------------------------------------
@@ -294,18 +563,27 @@ namespace yae
   bool
   mkdir_p(const std::string & path_utf8)
   {
-    fs::path path(path_utf8);
-    try
+    if (helper::mkdir_p(path_utf8))
     {
-      fs::create_directories(path);
+      return true;
     }
-    catch (...)
+#ifdef _WIN32
+    std::string sfm_path = to_sfm(path_utf8);
+    if (sfm_path != path_utf8 &&
+        helper::mkdir_p(sfm_path))
     {
-      return false;
+      return true;
     }
 
-    bool exists = fs::is_directory(path);
-    return exists;
+    std::string sfu_path = to_sfu(path_utf8);
+    if (sfu_path != path_utf8 &&
+        helper::mkdir_p(sfu_path))
+    {
+      return true;
+    }
+#endif
+
+    return false;
   }
 
   //----------------------------------------------------------------
@@ -317,75 +595,143 @@ namespace yae
     return path_utf8 && *path_utf8 && yae::mkdir_p(std::string(path_utf8));
   }
 
+#ifdef _WIN32
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // rename_utf8
+    //
+    int
+    rename_utf8(const std::string & fn_old, const std::string & fn_new)
+    {
+      wchar_t * wold = cstr_to_utf16(fn_old.c_str());
+      wchar_t * wnew = cstr_to_utf16(fn_new.c_str());
+      int err = _wrename(wold, wnew);
+      free(wold);
+      free(wnew);
+      return err;
+    }
+  }
+#endif
+
   //----------------------------------------------------------------
   // rename_utf8
   //
   int
-  rename_utf8(const char * fn_old, const char * fn_new)
+  rename_utf8(const std::string & fn_old, const std::string & fn_new)
   {
-#if defined(_WIN32) && !defined(__MINGW32__)
-    wchar_t * wold = cstr_to_utf16(fn_old);
-    wchar_t * wnew = cstr_to_utf16(fn_new);
-
-    int ret = _wrename(wold, wnew);
-
-    free(wold);
-    free(wnew);
+#ifndef _WIN32
+    int err = rename(fn_old.c_str(), fn_new.c_str());
 #else
-    int ret = rename(fn_old, fn_new);
-#endif
+    int err = yae::win32::rename_utf8(fn_old, fn_new);
 
-    return ret;
+    if (err)
+    {
+      std::string sfm_old = to_sfm(fn_old);
+      std::string sfm_new = to_sfm(fn_new);
+      if (!yae::win32::rename_utf8(sfm_old, sfm_new))
+      {
+        err = 0;
+      }
+    }
+
+    if (err)
+    {
+      std::string sfu_old = to_sfu(fn_old);
+      std::string sfu_new = to_sfu(fn_new);
+      if (!yae::win32::rename_utf8(sfu_old, sfu_new))
+      {
+        err = 0;
+      }
+    }
+#endif
+    return err;
   }
+
+#ifdef _WIN32
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // atomic_rename_utf8
+    //
+    int
+    atomic_rename_utf8(const std::string & fn_old,
+                       const std::string & fn_new)
+    {
+      wchar_t * wold = cstr_to_utf16(fn_old.c_str());
+      wchar_t * wnew = cstr_to_utf16(fn_new.c_str());
+
+      BOOL ok = ReplaceFileW(wnew, // to
+                             wold, // from
+                             NULL, // backup file name
+                             0, // flags
+                             NULL, // lpExclude
+                             NULL);// lpReserved
+      int err = ok ? 0 : GetLastError();
+
+      free(wold);
+      free(wnew);
+
+      if (err == ERROR_FILE_NOT_FOUND)
+      {
+        err = yae::win32::rename_utf8(fn_old, fn_new);
+      }
+
+      return err;
+    }
+  }
+#endif
 
   //----------------------------------------------------------------
   // atomic_rename_utf8
   //
   int
-  atomic_rename_utf8(const char * fn_old,
-                     const char * fn_new)
+  atomic_rename_utf8(const std::string & fn_old,
+                     const std::string & fn_new)
   {
 #ifndef _WIN32
-    return rename_utf8(fn_old, fn_new);
+    int err = yae::rename_utf8(fn_old, fn_new);
 #else
-    wchar_t * wold = cstr_to_utf16(fn_old);
-    wchar_t * wnew = cstr_to_utf16(fn_new);
+    int err = yae::win32::atomic_rename_utf8(fn_old, fn_new);
 
-    BOOL ok = ReplaceFileW(wnew, // to
-                           wold, // from
-                           NULL, // backup file name
-                           0, // flags
-                           NULL, // lpExclude
-                           NULL);// lpReserved
-    int err = ok ? 0 : GetLastError();
-
-    free(wold);
-    free(wnew);
-
-    if (err == ERROR_FILE_NOT_FOUND)
+    if (err)
     {
-      err = rename_utf8(fn_old, fn_new);
+      std::string sfm_old = to_sfm(fn_old);
+      std::string sfm_new = to_sfm(fn_new);
+      if (!yae::win32::atomic_rename_utf8(sfm_old, sfm_new))
+      {
+        err = 0;
+      }
     }
 
+    if (err)
+    {
+      std::string sfu_old = to_sfu(fn_old);
+      std::string sfu_new = to_sfu(fn_new);
+      if (!yae::win32::atomic_rename_utf8(sfu_old, sfu_new))
+      {
+        err = 0;
+      }
+    }
+#endif
     return err;
-#endif
   }
 
-  //----------------------------------------------------------------
-  // remove_utf8
-  //
-  bool
-  remove_utf8(const char * fn_utf8)
-  {
 #ifdef _WIN32
-    std::wstring path_utf16 = utf8_to_utf16(fn_utf8);
-    int err = _wremove(path_utf16.c_str());
-#else
-    int err = ::remove(fn_utf8);
-#endif
-
-    return err == 0;
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // remove_utf8
+    //
+    bool
+    remove_utf8(const std::string & fn_utf8)
+    {
+      std::wstring path_utf16 = utf8_to_utf16(fn_utf8.c_str());
+      int err = _wremove(path_utf16.c_str());
+      return err == 0;
+    }
   }
+#endif // _WIN32
 
   //----------------------------------------------------------------
   // remove_utf8
@@ -393,34 +739,92 @@ namespace yae
   bool
   remove_utf8(const std::string & fn_utf8)
   {
-    return remove_utf8(fn_utf8.c_str());
+#ifndef _WIN32
+    int err = ::remove(fn_utf8.c_str());
+    return err == 0;
+#else
+
+    if (yae::win32::remove_utf8(fn_utf8))
+    {
+      return true;
+    }
+
+    std::string sfm_path = to_sfm(fn_utf8);
+    if (sfm_path != fn_utf8 &&
+        yae::win32::remove_utf8(sfm_path))
+    {
+      return true;
+    }
+
+    std::string sfu_path = to_sfu(fn_utf8);
+    if (sfu_path != fn_utf8 &&
+        yae::win32::remove_utf8(sfu_path))
+    {
+      return true;
+    }
+
+    return false;
+#endif
   }
+
+
+#ifdef _WIN32
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // fopen_utf8
+    //
+    static std::FILE *
+    fopen_utf8(const std::string & path_utf8, const char * mode)
+    {
+      wchar_t * wname = cstr_to_utf16(path_utf8.c_str());
+      wchar_t * wmode = cstr_to_utf16(mode);
+
+      // type of sharing allowed:
+      int shflag =
+        (std::strstr(mode, "w") != NULL ||
+         std::strstr(mode, "a") != NULL ||
+         std::strstr(mode, "r+") != NULL) ?
+        _SH_DENYWR : // deny write access to the file
+        _SH_DENYNO; // permit read and write access
+
+      std::FILE * file = _wfsopen(wname, wmode, shflag);
+      free(wname);
+      free(wmode);
+      return file;
+    }
+  }
+#endif // _WIN32
 
   //----------------------------------------------------------------
   // fopen_utf8
   //
-  std::FILE *
-  fopen_utf8(const char * filename_utf8, const char * mode)
+  static std::FILE *
+  fopen_utf8(const std::string & path_utf8, const char * mode)
   {
     std::FILE * file = NULL;
 
-#if defined(_WIN32) && !defined(__MINGW32__)
-    wchar_t * wname = cstr_to_utf16(filename_utf8);
-    wchar_t * wmode = cstr_to_utf16(mode);
-
-    // type of sharing allowed:
-    int shflag =
-      (std::strstr(mode, "w") != NULL ||
-       std::strstr(mode, "a") != NULL ||
-       std::strstr(mode, "r+") != NULL) ?
-      _SH_DENYWR : // deny write access to the file
-      _SH_DENYNO; // permit read and write access
-
-    file = _wfsopen(wname, wmode, shflag);
-    free(wname);
-    free(wmode);
+#ifndef _WIN32
+    file = fopen(path_utf8.c_str(), mode);
 #else
-    file = fopen(filename_utf8, mode);
+    std::string given_path(path_utf8);
+    if ((file = yae::win32::fopen_utf8(path_utf8, mode)))
+    {
+      return file;
+    }
+
+    std::string sfm_path = yae::to_sfm(path_utf8);
+    if (sfm_path != path_utf8 &&
+        (file = yae::win32::fopen_utf8(sfm_path, mode)))
+    {
+      return file;
+    }
+
+    std::string sfu_path = yae::to_sfu(path_utf8);
+    if (sfu_path != path_utf8)
+    {
+      file = yae::win32::fopen_utf8(sfu_path, mode);
+    }
 #endif
 
     return file;
@@ -456,23 +860,61 @@ namespace yae
     return ret;
   }
 
+#ifdef _WIN32
+  namespace win32
+  {
+    //----------------------------------------------------------------
+    // open_utf8
+    //
+    int
+    open_utf8(const std::string & path_utf8, int access_mode, int permissions)
+    {
+      access_mode |= O_BINARY;
+
+      wchar_t * wname = cstr_to_utf16(path_utf8.c_str());
+      int fd = -1;
+      int sh = access_mode & (_O_RDWR | _O_WRONLY) ? _SH_DENYWR : _SH_DENYNO;
+
+      errno_t err = _wsopen_s(&fd, wname, access_mode, sh, permissions);
+      free(wname);
+
+      return fd;
+    }
+  }
+#endif
+
   //----------------------------------------------------------------
   // open_utf8
   //
   int
-  open_utf8(const char * filename_utf8, int access_mode, int permissions)
+  open_utf8(const std::string & path_utf8, int access_mode, int permissions)
   {
-#if defined(_WIN32) && !defined(__MINGW32__)
-    access_mode |= O_BINARY;
-
-    wchar_t * wname = cstr_to_utf16(filename_utf8);
     int fd = -1;
-    int sh = access_mode & (_O_RDWR | _O_WRONLY) ? _SH_DENYWR : _SH_DENYNO;
 
-    errno_t err = _wsopen_s(&fd, wname, access_mode, sh, permissions);
-    free(wname);
+#ifndef _WIN32
+    fd = open(path_utf8.c_str(), access_mode, permissions);
 #else
-    int fd = open(filename_utf8, access_mode, permissions);
+    fd = yae::win32::open_utf8(path_utf8, access_mode, permissions);
+    if (fd != -1)
+    {
+      return fd;
+    }
+
+    std::string sfm_path = to_sfm(path_utf8);
+    if (sfm_path != path_utf8)
+    {
+      fd = yae::win32::open_utf8(sfm_path, access_mode, permissions);
+      if (fd != -1)
+      {
+        return fd;
+      }
+    }
+
+    std::string sfu_path = to_sfu(path_utf8);
+    if (sfu_path != path_utf8)
+    {
+      fd = yae::win32::open_utf8(sfu_path, access_mode, permissions);
+    }
 #endif
 
     return fd;
@@ -517,51 +959,111 @@ namespace yae
     return st.st_size;
   }
 
+  namespace helper
+  {
+    //----------------------------------------------------------------
+    // TStat
+    //
+#ifdef _WIN32
+    typedef struct __stat64 TStat;
+#else
+    typedef struct stat TStat;
+#endif
+
+    //----------------------------------------------------------------
+    // get_lastmod
+    //
+    static int64_t
+    get_lastmod(const TStat & st)
+    {
+#ifdef __LINUX__
+      return st.st_mtim.tv_sec;
+#else
+      return st.st_mtime;
+#endif
+    }
+
+    //----------------------------------------------------------------
+    // stat_utf8
+    //
+    bool
+    stat_utf8(const std::string & path_utf8, TStat * st)
+    {
+#ifdef _WIN32
+      std::wstring path_utf16 = utf8_to_utf16(path_utf8.c_str());
+      int err = _wstat64(path_utf16.c_str(), st);
+#else
+      int err = stat(path_utf8.c_str(), st);
+#endif
+      return !err;
+    }
+  }
+
   //----------------------------------------------------------------
   // stat_lastmod
   //
   int64_t
-  stat_lastmod(const char * path_utf8)
+  stat_lastmod(const std::string & path_utf8)
   {
-#ifdef _WIN32
-    std::wstring path_utf16 = utf8_to_utf16(path_utf8);
-    struct __stat64 st = { 0 };
-    int ret = _wstat64(path_utf16.c_str(), &st);
-    return ret == 0 ? st.st_mtime : std::numeric_limits<int64_t>::min();
-#else
-    struct stat st = { 0 };
-    int ret = stat(path_utf8, &st);
-#ifdef __APPLE__
-    return ret == 0 ? st.st_mtime : std::numeric_limits<int64_t>::min();
-#else
-    return ret == 0 ? st.st_mtim.tv_sec : std::numeric_limits<int64_t>::min();
-#endif
-#endif
+    yae::helper::TStat st = { 0 };
+
+    if (yae::helper::stat_utf8(path_utf8, &st))
+    {
+      return yae::helper::get_lastmod(st);
+    }
+
+    std::string sfm_path = to_sfm(path_utf8);
+    if (sfm_path != path_utf8 &&
+        yae::helper::stat_utf8(sfm_path, &st))
+    {
+      return yae::helper::get_lastmod(st);
+    }
+
+    std::string sfu_path = to_sfu(path_utf8);
+    if (sfu_path != path_utf8 &&
+        yae::helper::stat_utf8(sfu_path, &st))
+    {
+      return yae::helper::get_lastmod(st);
+    }
+
+    return std::numeric_limits<int64_t>::min();
   }
 
   //----------------------------------------------------------------
   // stat_filesize
   //
   uint64_t
-  stat_filesize(const char * path_utf8)
+  stat_filesize(const std::string & path_utf8)
   {
-#ifdef _WIN32
-    std::wstring path_utf16 = utf8_to_utf16(path_utf8);
-    struct __stat64 st = { 0 };
-    int ret = _wstat64(path_utf16.c_str(), &st);
-    return ret == 0 ? st.st_size : 0;
-#else
-    struct stat st = { 0 };
-    int ret = stat(path_utf8, &st);
-    return ret == 0 ? st.st_size : 0;
-#endif
+    yae::helper::TStat st = { 0 };
+
+    if (yae::helper::stat_utf8(path_utf8, &st))
+    {
+      return st.st_size;
+    }
+
+    std::string sfm_path = to_sfm(path_utf8);
+    if (sfm_path != path_utf8 &&
+        yae::helper::stat_utf8(sfm_path, &st))
+    {
+      return st.st_size;
+    }
+
+    std::string sfu_path = to_sfu(path_utf8);
+    if (sfu_path != path_utf8 &&
+        yae::helper::stat_utf8(sfu_path, &st))
+    {
+      return st.st_size;
+    }
+
+    return 0;
   }
 
   //----------------------------------------------------------------
   // stat_diskspace
   //
   bool
-  stat_diskspace(const char * path_utf8,
+  stat_diskspace(const std::string & path_utf8,
                  uint64_t & filesystem_bytes,
                  uint64_t & filesystem_bytes_free,
                  uint64_t & available_bytes)
@@ -571,7 +1073,7 @@ namespace yae
     available_bytes = 0;
 
 #ifdef _WIN32
-    std::wstring path_utf16 = utf8_to_utf16(path_utf8);
+    std::wstring path_utf16 = utf8_to_utf16(path_utf8.c_str());
     ULARGE_INTEGER bytes_available_to_caller;
     ULARGE_INTEGER total_number_of_bytes;
     ULARGE_INTEGER total_number_of_bytes_free;
@@ -590,7 +1092,7 @@ namespace yae
 
 #elif defined(__DARWIN_ONLY_64_BIT_INO_T) && !__DARWIN_ONLY_64_BIT_INO_T
     struct statfs64 stat = { 0 };
-    int err = statfs64(path_utf8, &stat);
+    int err = statfs64(path_utf8.c_str(), &stat);
     if (err)
     {
       return false;
@@ -602,7 +1104,7 @@ namespace yae
 
 #else
     struct statvfs stat = { 0 };
-    int err = statvfs(path_utf8, &stat);
+    int err = statvfs(path_utf8.c_str(), &stat);
     if (err)
     {
       return false;
@@ -615,6 +1117,38 @@ namespace yae
 #endif
 
     return true;
+  }
+
+  //----------------------------------------------------------------
+  // get_legal_path
+  //
+  // some characters legal on macos or unix are illegal on windows,
+  // so use this to convert a given file path to one that's legal
+  // on the host ... for linux and mac this is a no-op:
+  //
+  std::string
+  to_legal_path(const std::string & path_utf8)
+  {
+    yae::helper::TStat st = { 0 };
+
+    if (!yae::helper::stat_utf8(path_utf8, &st))
+    {
+      std::string sfm_path = to_sfm(path_utf8);
+      if (sfm_path != path_utf8 &&
+          yae::helper::stat_utf8(sfm_path, &st))
+      {
+        return sfm_path;
+      }
+
+      std::string sfu_path = to_sfu(path_utf8);
+      if (sfu_path != path_utf8 &&
+          yae::helper::stat_utf8(sfu_path, &st))
+      {
+        return sfu_path;
+      }
+    }
+
+    return path_utf8;
   }
 
   //----------------------------------------------------------------
@@ -1744,7 +2278,7 @@ namespace yae
     if (filepath_utf8 && *filepath_utf8)
     {
       this->close();
-      this->file_ = fopen_utf8(filepath_utf8, mode);
+      this->file_ = yae::fopen_utf8(filepath_utf8, mode);
       return this->file_ != NULL;
     }
 

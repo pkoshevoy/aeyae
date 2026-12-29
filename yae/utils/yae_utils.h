@@ -172,7 +172,7 @@ namespace yae
   // mkdir_utf8
   //
   YAE_API bool
-  mkdir_utf8(const char * path_utf8);
+  mkdir_utf8(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // mkdir_p
@@ -181,26 +181,11 @@ namespace yae
   mkdir_p(const std::string & path_utf8);
 
   //----------------------------------------------------------------
-  // mkdir_p
-  //
-  // like `mkdir -p /some/new/path`
-  //
-  YAE_API bool
-  mkdir_p(const char * path_utf8);
-
-  //----------------------------------------------------------------
   // rename_utf8
   //
   YAE_API int
-  rename_utf8(const char * fn_old_utf8, const char * fn_new_utf8);
-
-  //----------------------------------------------------------------
-  // rename_utf8
-  //
-  inline int
   rename_utf8(const std::string & fn_old_utf8,
-              const std::string & fn_new_utf8)
-  { return rename_utf8(fn_old_utf8.c_str(), fn_new_utf8.c_str()); }
+              const std::string & fn_new_utf8);
 
   //----------------------------------------------------------------
   // atomic_rename_utf8
@@ -209,22 +194,8 @@ namespace yae
   // otherwise this is the same as rename_utf8.
   //
   YAE_API int
-  atomic_rename_utf8(const char * fn_old_utf8,
-                     const char * fn_new_utf8);
-
-  //----------------------------------------------------------------
-  // atomic_rename_utf8
-  //
-  inline int
   atomic_rename_utf8(const std::string & fn_old_utf8,
-                     const std::string & fn_new_utf8)
-  { return atomic_rename_utf8(fn_old_utf8.c_str(), fn_new_utf8.c_str()); }
-
-  //----------------------------------------------------------------
-  // remove_utf8
-  //
-  YAE_API bool
-  remove_utf8(const char * fn_utf8);
+                     const std::string & fn_new_utf8);
 
   //----------------------------------------------------------------
   // remove_utf8
@@ -236,14 +207,7 @@ namespace yae
   // fopen_utf8
   //
   YAE_API std::FILE *
-  fopen_utf8(const char * filename_utf8, const char * mode);
-
-  //----------------------------------------------------------------
-  // fopen_utf8
-  //
-  inline std::FILE *
-  fopen_utf8(const std::string & filename_utf8, const char * mode)
-  { return yae::fopen_utf8(filename_utf8.c_str(), mode); }
+  fopen_utf8(const std::string & path_utf8, const char * mode);
 
   //----------------------------------------------------------------
   // ftell64
@@ -261,7 +225,7 @@ namespace yae
   // open_utf8
   //
   YAE_API int
-  open_utf8(const char * filename_utf8, int access_mode, int permissions);
+  open_utf8(const std::string & path_utf8, int access_mode, int permissions);
 
   //----------------------------------------------------------------
   // file_seek64
@@ -282,19 +246,19 @@ namespace yae
   // returns std::numeric_limits<int64_t>::min() if stat call fails.
   //
   YAE_API int64_t
-  stat_lastmod(const char * path_utf8);
+  stat_lastmod(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // stat_filesize
   //
   YAE_API uint64_t
-  stat_filesize(const char * path_utf8);
+  stat_filesize(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // stat_diskspace
   //
   YAE_API bool
-  stat_diskspace(const char * path_utf8,
+  stat_diskspace(const std::string & path_utf8,
                  uint64_t & filesystem_bytes,
                  uint64_t & filesystem_bytes_free,
                  uint64_t & available_bytes);
@@ -1784,6 +1748,38 @@ namespace yae
   //
   YAE_API std::string
   url_decode(const std::string & url_encoded_path_utf8);
+
+  //----------------------------------------------------------------
+  // to_sfm
+  //
+  // SFM (mapposix, default for SMB3)
+  //
+  // Services for Macintosh -- characters legal on macos and illegal
+  // on windows filesystem are remapped into unicode Private Use Area
+  //
+  // NOTE: ASCII control codes are mapped [0x01, 0x1F] --> [U+F001, U+F01F]
+  //
+  YAE_API std::string
+  to_sfm(const std::string & path_utf8);
+
+  //----------------------------------------------------------------
+  // to_sfu
+  //
+  // SFU (mapchars, legacy Windows Services for Unix) uses a
+  // direct 0xF000 + ASCII offset.
+  //
+  YAE_API std::string
+  to_sfu(const std::string & path_utf8);
+
+  //----------------------------------------------------------------
+  // get_legal_path
+  //
+  // some characters legal on macos or unix are illegal on windows,
+  // so use this to convert a given file path to one that's legal
+  // on the host ... for linux and mac this is a no-op:
+  //
+  YAE_API std::string
+  to_legal_path(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // split

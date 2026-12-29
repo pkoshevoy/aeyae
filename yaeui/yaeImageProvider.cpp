@@ -56,7 +56,7 @@ namespace yae
   {
     static const QString kImage = QString::fromUtf8("image");
 
-    QUrl url(resource);
+    QUrl url = QUrl::fromEncoded(resource.toUtf8());
     if (url.scheme() != kImage)
     {
       return TImageProviderPtr();
