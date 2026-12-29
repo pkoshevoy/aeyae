@@ -774,7 +774,7 @@ namespace yae
     //----------------------------------------------------------------
     // fopen_utf8
     //
-    static std::FILE *
+    std::FILE *
     fopen_utf8(const std::string & path_utf8, const char * mode)
     {
       wchar_t * wname = cstr_to_utf16(path_utf8.c_str());
@@ -799,7 +799,7 @@ namespace yae
   //----------------------------------------------------------------
   // fopen_utf8
   //
-  static std::FILE *
+  std::FILE *
   fopen_utf8(const std::string & path_utf8, const char * mode)
   {
     std::FILE * file = NULL;
@@ -973,7 +973,7 @@ namespace yae
     //----------------------------------------------------------------
     // get_lastmod
     //
-    static int64_t
+    static inline int64_t
     get_lastmod(const TStat & st)
     {
 #ifdef __LINUX__
@@ -1533,7 +1533,7 @@ namespace yae
   //----------------------------------------------------------------
   // data
   //
-  static const char *
+  static inline const char *
   data(const std::string & str)
   {
     return str.size() ? &str[0] : NULL;
