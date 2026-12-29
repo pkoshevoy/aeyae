@@ -934,11 +934,12 @@ namespace yae
            int(primary.subttTracks().size()));
 #endif
 
-    if (primary.programs().size() < 2)
+    TOpenFolder folder;
+    if (primary.programs().size() < 2 &&
+        folder.open(folderPath))
     {
       // add auxiliary resources:
       std::size_t trackOffset = 100;
-      TOpenFolder folder(folderPath);
       while (folder.parse_next_item())
       {
         std::string nm = folder.item_name();
