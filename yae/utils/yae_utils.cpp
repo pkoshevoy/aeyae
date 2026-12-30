@@ -1881,7 +1881,7 @@ namespace yae
     }
 
   protected:
-    bool open_folder(const std::string & path_utf8)
+    bool open_folder(const fs::path & path_utf8)
     {
       std::string path = "\\\\?\\" + (path_utf8 / "*").string();
       std::wstring wpath = utf8_to_utf16(path.c_str());
@@ -1919,13 +1919,13 @@ namespace yae
         return true;
       }
 
-      std::string sfm_path = to_sfm(path_);
+      std::string sfm_path = to_sfm(path_.string());
       if (sfm_path != path_ && this->open_folder(sfm_path))
       {
         return true;
       }
 
-      std::string sfu_path = to_sfu(path_);
+      std::string sfu_path = to_sfu(path_.string());
       if (sfu_path != path_ && this->open_folder(sfu_path))
       {
         return true;
