@@ -449,7 +449,9 @@ namespace yae
       }
       else if (src == "/")
       {
-        out /= "\\";
+        // NOTE: must append an absolute path component here; appending
+        // "\\" makes it a literal filename on posix, corrupting the path:
+        out /= fs::path("/");
       }
       else
       {

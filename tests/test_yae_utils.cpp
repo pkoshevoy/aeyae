@@ -12,12 +12,14 @@
 #include "yae/utils/yae_utils.h"
 
 // standard:
+#include <fstream>
 #include <inttypes.h>
 #include <limits>
 
 YAE_DISABLE_DEPRECATION_WARNINGS
 
 // boost:
+#include <boost/filesystem.hpp>
 #include <boost/test/unit_test.hpp>
 
 YAE_ENABLE_DEPRECATION_WARNINGS
@@ -170,6 +172,148 @@ BOOST_AUTO_TEST_CASE(yae_url_encode)
 
   // RFC 3986 unreserved characters and '/' pass through untouched:
   BOOST_CHECK(yae::url_encode("a-z0.9_A~z/B") == "a-z0.9_A~z/B");
+}
+
+
+BOOST_AUTO_TEST_CASE(yae_to_sfm)
+{
+  // SFM (mapposix, SMB3 default): characters legal on macos and illegal
+  // on windows are remapped into unicode Private Use Area;
+  // U+F000 .. U+F03F encode as UTF-8 EF 80 80 .. BF:
+
+  // the regression case -- a "?" at the end of a title,
+  // as in "Are You Being Served?.mp4":
+  BOOST_CHECK(to_sfm("Are You Being Served?.mp4") ==
+              "Are You Being Served\xEF\x80\xA5.mp4"); // U+F025 '?'
+
+  BOOST_CHECK(to_sfm("a\"b") == "a\xEF\x80\xA0" "b"); // U+F020 '"'
+  BOOST_CHECK(to_sfm("a*b") == "a\xEF\x80\xA1" "b"); // U+F021 '*'
+  BOOST_CHECK(to_sfm("a:b") == "a\xEF\x80\xA2" "b"); // U+F022 ':'
+  BOOST_CHECK(to_sfm("a<b") == "a\xEF\x80\xA3" "b"); // U+F023 '<'
+  BOOST_CHECK(to_sfm("a>b") == "a\xEF\x80\xA4" "b"); // U+F024 '>'
+  BOOST_CHECK(to_sfm("a|b") == "a\xEF\x80\xA7" "b"); // U+F027 '|'
+#ifndef _WIN32
+  // a backslash is a regular character in a posix filename:
+  BOOST_CHECK(to_sfm("a\\b") == "a\xEF\x80\xA6" "b"); // U+F026 '\'
+#endif
+
+  // trailing space and period are only mapped at the end of a name:
+  BOOST_CHECK(to_sfm("file.") == "file\xEF\x80\xA9"); // U+F029 '.'
+  BOOST_CHECK(to_sfm("file ") == "file\xEF\x80\xA8"); // U+F028 ' '
+  BOOST_CHECK(to_sfm("file.name") == "file.name"); // '.' not trailing
+  BOOST_CHECK(to_sfm("file .name") == "file .name"); // ' ' not trailing
+
+  // ASCII control codes [0x01, 0x1F] --> U+F001 .. U+F01F:
+  BOOST_CHECK(to_sfm(std::string("a\x01" "b")) == "a\xEF\x80\x81" "b");
+  BOOST_CHECK(to_sfm(std::string("a\x1F" "b")) == "a\xEF\x80\x9F" "b");
+
+  // legal names pass through unchanged, including UTF-8 text:
+  BOOST_CHECK(to_sfm("Caf\xC3\xA9.mp4") == "Caf\xC3\xA9.mp4"); // 'e acute'
+  BOOST_CHECK(to_sfm("") == "");
+
+  // absolute paths keep their root -- regression: appending "\\" for the
+  // root component produced a literal "\/" prefix on posix:
+  BOOST_CHECK(to_sfm("/a?b") == "/a\xEF\x80\xA5" "b");
+
+  // the mapping is encode-only: already encoded private use characters
+  // are not touched, so to_sfm is idempotent -- this is what makes it
+  // safe to re-apply to_sfm to a path that is partially encoded:
+  std::string sfm = to_sfm("Served?. (Special): Episode|1.ts");
+  BOOST_CHECK(to_sfm(sfm) == sfm);
+}
+
+
+BOOST_AUTO_TEST_CASE(yae_to_sfu)
+{
+  // SFU (mapchars, legacy Services for Unix):
+  // direct 0xF000 + ASCII offset, no trailing and no control mappings:
+  BOOST_CHECK(to_sfu("Are You Being Served?.mp4") ==
+              "Are You Being Served\xEF\x80\xBF.mp4"); // U+F03F '?'
+
+  BOOST_CHECK(to_sfu("a:b") == "a\xEF\x80\xBA" "b"); // U+F03A ':'
+  BOOST_CHECK(to_sfu("a*b") == "a\xEF\x80\xAA" "b"); // U+F02A '*'
+  BOOST_CHECK(to_sfu("a<b") == "a\xEF\x80\xBC" "b"); // U+F03C '<'
+#ifndef _WIN32
+  // '\' is a path separator for fs::path on windows:
+  BOOST_CHECK(to_sfu("a\\b") == "a\xEF\x81\x9C" "b"); // U+F05C '\'
+#endif
+  BOOST_CHECK(to_sfu("a|b") == "a\xEF\x81\xBC" "b"); // U+F07C '|'
+
+  // SFM maps to sequential U+F020+ codes, SFU to 0xF000 + ASCII,
+  // so the two encodings never agree:
+  BOOST_CHECK(to_sfm("a*b") != to_sfu("a*b"));
+
+  // path separators are components of fs::path and are never mapped:
+  BOOST_CHECK(to_sfu("a/b") == "a/b");
+
+  // no trailing period or space mapping:
+  BOOST_CHECK(to_sfu("file.") == "file.");
+  BOOST_CHECK(to_sfu("file ") == "file ");
+
+  // no control character mapping:
+  BOOST_CHECK(to_sfu(std::string("a\x01" "b")) == std::string("a\x01" "b"));
+
+  // encode-only and idempotent:
+  std::string sfu = to_sfu("Served?.ts");
+  BOOST_CHECK(to_sfu(sfu) == sfu);
+}
+
+
+BOOST_AUTO_TEST_CASE(yae_get_legal_path)
+{
+  std::string exe_folder_path_utf8;
+  BOOST_REQUIRE(yae::get_current_executable_folder(exe_folder_path_utf8));
+
+  // NOTE: keep test files local to the test executable,
+  // the way test_yae_wav_file.cpp does:
+  fs::path dir = fs::path(exe_folder_path_utf8) / "test-get-legal-path";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  // get_legal_path is identity for a path that either exists as-is
+  // or has no encoded variant on disk:
+  std::string plain = (dir / "nonexistent.ts").string();
+  BOOST_CHECK(get_legal_path(plain) == plain);
+
+  { std::ofstream f((dir / "exists.ts").string()); f << "x"; }
+  std::string exists = (dir / "exists.ts").string();
+  BOOST_CHECK(get_legal_path(exists) == exists);
+
+#ifndef _WIN32
+  // NOTE: the on-disk fallback is only exercised on posix: the raw
+  // name with '?' cannot exist on a windows filesystem, and creating
+  // a file whose name contains utf-8 private use area characters via
+  // narrow std::ofstream would go through the windows active code
+  // page rather than utf-8. The string mappings themselves are
+  // tested on all platforms above.
+  {
+    // when only the SFM-encoded file exists, the raw path resolves to it:
+    std::string raw = (dir / "Are You Being Served?.ts").string();
+    std::string sfm = to_sfm(raw);
+    { std::ofstream f(sfm.c_str()); f << "x"; }
+    BOOST_CHECK(get_legal_path(raw) == sfm);
+
+    // an already encoded path is stable:
+    BOOST_CHECK(get_legal_path(sfm) == sfm);
+  }
+  {
+    // when neither raw nor SFM exist but the SFU-encoded file does,
+    // the path resolves to the SFU variant:
+    std::string raw = (dir / "Are You Being Served?.mp4").string();
+    std::string sfu = to_sfu(raw);
+    { std::ofstream f(sfu.c_str()); f << "x"; }
+    BOOST_CHECK(get_legal_path(raw) == sfu);
+  }
+  {
+    // when the raw file exists it wins over the encoded variants:
+    std::string raw = (dir / "Are You Being Served?.m4v").string();
+    { std::ofstream a(to_sfm(raw).c_str()); a << "x"; }
+    { std::ofstream b(raw.c_str()); b << "x"; }
+    BOOST_CHECK(get_legal_path(raw) == raw);
+  }
+#endif
+
+  fs::remove_all(dir);
 }
 
 
