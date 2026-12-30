@@ -275,7 +275,9 @@ BOOST_AUTO_TEST_CASE(yae_get_legal_path)
   std::string plain = (dir / "nonexistent.ts").string();
   BOOST_CHECK(get_legal_path(plain) == plain);
 
-  { std::ofstream f((dir / "exists.ts").string()); f << "x"; }
+  // NOTE: use c_str() for ofstream ctor: ofstream(const std::string &)
+  // is c++11 and absent from the 10.4 sdk libstdc++:
+  { std::ofstream f((dir / "exists.ts").string().c_str()); f << "x"; }
   std::string exists = (dir / "exists.ts").string();
   BOOST_CHECK(get_legal_path(exists) == exists);
 
