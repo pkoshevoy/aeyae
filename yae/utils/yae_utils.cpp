@@ -443,7 +443,7 @@ namespace yae
     for (fs::path::iterator i = path.begin(); i != path.end(); ++i)
     {
       std::string src = i->string();
-      if (i == path.begin() && src.size() > 0 && src.back() == ':')
+      if (i == path.begin() && src.size() > 0 && src[src.size() - 1] == ':')
       {
         out = src;
       }
