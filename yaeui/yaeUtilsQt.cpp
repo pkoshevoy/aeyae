@@ -2209,7 +2209,7 @@ namespace yae
       if (file_manager.isValid())
       {
         QStringList file_list;
-        file_list.push_back(QString::fromUtf8(path_utf8));
+        file_list.push_back(QString::fromUtf8(path_utf8.c_str()));
 
         file_manager.call(QDBus::NoBlock,
                           "ShowItems",
