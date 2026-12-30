@@ -188,7 +188,12 @@ BOOST_AUTO_TEST_CASE(yae_to_sfm)
 
   BOOST_CHECK(to_sfm("a\"b") == "a\xEF\x80\xA0" "b"); // U+F020 '"'
   BOOST_CHECK(to_sfm("a*b") == "a\xEF\x80\xA1" "b"); // U+F021 '*'
+#ifdef _WIN32
+  // a: specifies the drive letter on windows:
+  BOOST_CHECK(to_sfm("a:b") == "a:b");
+#else
   BOOST_CHECK(to_sfm("a:b") == "a\xEF\x80\xA2" "b"); // U+F022 ':'
+#endif
   BOOST_CHECK(to_sfm("a<b") == "a\xEF\x80\xA3" "b"); // U+F023 '<'
   BOOST_CHECK(to_sfm("a>b") == "a\xEF\x80\xA4" "b"); // U+F024 '>'
   BOOST_CHECK(to_sfm("a|b") == "a\xEF\x80\xA7" "b"); // U+F027 '|'
@@ -230,7 +235,12 @@ BOOST_AUTO_TEST_CASE(yae_to_sfu)
   BOOST_CHECK(to_sfu("Are You Being Served?.mp4") ==
               "Are You Being Served\xEF\x80\xBF.mp4"); // U+F03F '?'
 
+#ifdef _WIN32
+  // a: specifies the drive letter on windows:
+  BOOST_CHECK(to_sfu("a:b") == "a:b");
+#else
   BOOST_CHECK(to_sfu("a:b") == "a\xEF\x80\xBA" "b"); // U+F03A ':'
+#endif
   BOOST_CHECK(to_sfu("a*b") == "a\xEF\x80\xAA" "b"); // U+F02A '*'
   BOOST_CHECK(to_sfu("a<b") == "a\xEF\x80\xBC" "b"); // U+F03C '<'
 #ifndef _WIN32
@@ -244,7 +254,11 @@ BOOST_AUTO_TEST_CASE(yae_to_sfu)
   BOOST_CHECK(to_sfm("a*b") != to_sfu("a*b"));
 
   // path separators are components of fs::path and are never mapped:
+#ifndef _WIN32
   BOOST_CHECK(to_sfu("a/b") == "a/b");
+#else
+  BOOST_CHECK(to_sfu("a/b") == "a\\b");
+#endif
 
   // no trailing period or space mapping:
   BOOST_CHECK(to_sfu("file.") == "file.");
