@@ -1878,12 +1878,10 @@ namespace yae
       handle_ = INVALID_HANDLE_VALUE;
     }
 
-    bool open(const std::string & folder_path_utf8)
+  protected:
+    bool open_folder(const std::string & path_utf8)
     {
-      this->close();
-
-      path_ = fs::absolute(fs::path(folder_path_utf8));
-      std::string path = "\\\\?\\" + (path_ / "*").string();
+      std::string path = "\\\\?\\" + (path_utf8 / "*").string();
       std::wstring wpath = utf8_to_utf16(path.c_str());
 
       handle_ = FindFirstFileExW(wpath.c_str(),
@@ -1898,6 +1896,40 @@ namespace yae
       }
 
       return true;
+    }
+
+  public:
+    bool open(const std::string & folder_path_utf8)
+    {
+      this->close();
+
+      try
+      {
+        path_ = fs::absolute(fs::path(folder_path_utf8));
+      }
+      catch (...)
+      {
+        return false;
+      }
+
+      if (this->open_folder(path_))
+      {
+        return true;
+      }
+
+      std::string sfm_path = to_sfm(path_);
+      if (sfm_path != path_ && this->open_folder(sfm_path))
+      {
+        return true;
+      }
+
+      std::string sfu_path = to_sfu(path_);
+      if (sfu_path != path_ && this->open_folder(sfu_path))
+      {
+        return true;
+      }
+
+      return false;
     }
 
     bool parse_next_item()
