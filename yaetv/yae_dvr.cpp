@@ -9,6 +9,7 @@
 // aeyae:
 #include "yae/api/yae_log.h"
 #include "yae/utils/yae_benchmark.h"
+#include "yae/utils/yae_utils.h"
 
 // standard:
 #include <ctype.h>
@@ -3853,8 +3854,9 @@ namespace yae
   // remove_recording
   //
   static uint64_t
-  remove_recording(const std::string & mpg)
+  remove_recording(const std::string & mpg_path_utf8)
   {
+    std::string mpg = yae::get_legal_path(mpg_path_utf8);
     yae_ilog("removing %s", mpg.c_str());
 
     uint64_t size_mpg = yae::stat_filesize(mpg.c_str());

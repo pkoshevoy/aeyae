@@ -2170,10 +2170,14 @@ namespace yae
   // show_in_file_manager
   //
   void
-  show_in_file_manager(const char * path_utf8)
+  show_in_file_manager(const std::string & given_path_utf8)
   {
+    std::string path_utf8 = yae::get_legal_path(given_path_utf8);
+
 #if defined(_WIN32)
-    QString path = QDir::toNativeSeparators(QString::fromUtf8(path_utf8));
+    QString path = QString::fromUtf8(path_utf8.c_str());
+    path = QDir::toNativeSeparators(path);
+
     PIDLIST_ABSOLUTE pidl = NULL;
     ULONG flags = 0;
 

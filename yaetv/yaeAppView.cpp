@@ -4690,7 +4690,7 @@ namespace yae
 #ifdef __APPLE__
     yae::showInFinder(mpg_path.c_str());
 #else
-    yae::show_in_file_manager(mpg_path.c_str());
+    yae::show_in_file_manager(mpg_path);
 #endif
   }
 

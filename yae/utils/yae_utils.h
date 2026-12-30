@@ -1779,7 +1779,7 @@ namespace yae
   // on the host ... for linux and mac this is a no-op:
   //
   YAE_API std::string
-  to_legal_path(const std::string & path_utf8);
+  get_legal_path(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // split

@@ -668,7 +668,7 @@ namespace yae
     resourcePath_.clear();
     if (resourcePath && *resourcePath)
     {
-      resourcePath_ = yae::to_legal_path(resourcePath);
+      resourcePath_ = yae::get_legal_path(resourcePath);
     }
 
     int err = avformat_open_input(&context_,

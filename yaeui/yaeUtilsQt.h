@@ -363,7 +363,7 @@ namespace yae
   // show_in_file_manager
   //
   void
-  show_in_file_manager(const char * path_utf8);
+  show_in_file_manager(const std::string & path_utf8);
 
   //----------------------------------------------------------------
   // get_wheel_pos
