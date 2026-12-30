@@ -300,6 +300,20 @@ namespace yae
   {
     setupUi(this);
     setAcceptDrops(true);
+
+    // resize to quarter screen size, centered:
+    {
+      yae::GetScreenInfo si(this);
+      QRect available_geometry = si.available_geometry();
+      int aw = available_geometry.width();
+      int ah = available_geometry.height();
+      int sw = si.geometry_.width();
+      int sh = si.geometry_.height();
+      int w = std::min(aw, std::max(sw / 2, 960));
+      int h = std::min(ah, std::max(sh / 2, 600));
+      this->setGeometry((aw - w) / 2, (ah - h) / 2, w, h);
+    }
+
     setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(playlistWidget_);
     actionPlay->setText(tr("Pause"));
